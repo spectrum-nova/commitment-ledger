@@ -1,0 +1,74 @@
+{
+  "format": "commitment-ledger",
+  "version": 1,
+  "commitments": [
+    {
+      "id": "acme-rollout-plan",
+      "owner": "Dana",
+      "title": "Send the rollout plan",
+      "party": "our_side",
+      "madeBy": { "kind": "unknown", "name": "Dana" },
+      "intendedRecipient": { "kind": "recipient", "name": "Acme", "party": "client", "basis": "caller", "evidenceId": null },
+      "due": "2026-11-23",
+      "dueEvidenceId": "acme-h2",
+      "status": "Open",
+      "conditions": [],
+      "completion": null,
+      "history": [
+        {
+          "id": "acme-h1",
+          "sourceId": "acme-meeting-2026-11-16",
+          "label": "Meeting note",
+          "sourceDate": "2026-11-16",
+          "speaker": "Dana",
+          "quote": "I'll send the rollout plan Friday.",
+          "effect": "Original deadline: Friday, Nov 20, 2026."
+        },
+        {
+          "id": "acme-h2",
+          "sourceId": "acme-deadline-2026-11-19",
+          "label": "Deadline update",
+          "sourceDate": "2026-11-19",
+          "speaker": "Alex at Acme",
+          "quote": "Monday works for us instead.",
+          "effect": "Deadline moved from Friday, Nov 20, 2026 to Monday, Nov 23, 2026."
+        },
+        {
+          "id": "acme-h3",
+          "sourceId": "acme-status-2026-11-20",
+          "label": "Status update",
+          "sourceDate": "2026-11-20",
+          "speaker": "Dana",
+          "quote": "The draft is ready.",
+          "effect": "Draft ready. Delivery unconfirmed."
+        }
+      ],
+      "questions": []
+    },
+    {
+      "id": "acme-test-account",
+      "owner": "Alex at Acme",
+      "title": "Ask IT about a test account",
+      "party": "client",
+      "madeBy": { "kind": "unknown", "name": "Alex at Acme" },
+      "intendedRecipient": { "kind": "recipient", "name": "IT", "party": null, "basis": "source", "evidenceId": "acme-h4" },
+      "due": null,
+      "dueEvidenceId": null,
+      "status": "Open",
+      "conditions": [],
+      "completion": null,
+      "history": [
+        {
+          "id": "acme-h4",
+          "sourceId": "acme-call",
+          "label": "On the call",
+          "sourceDate": null,
+          "speaker": "Alex at Acme",
+          "quote": "I'll ask IT about a test account.",
+          "effect": "No date given."
+        }
+      ],
+      "questions": []
+    }
+  ]
+}

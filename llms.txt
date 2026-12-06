@@ -1,0 +1,29 @@
+# Commitment Ledger by Spectrum Nova
+
+> Receipts for every promise: who promised what, by when, with the exact quote as proof. Keep a source-linked list of agreements, deadlines, proof of delivery and open questions.
+
+Give the installed skill dated, labeled notes and a prior list when available. The skill uses the bundled Node checker for Commitment Ledger v1 JSON. The checker and Desk importer read local files and leave the inputs intact. The chat-only prompt starts its readable answer with "Draft, not checked" and includes Unvalidated JSON only on explicit request with the v1 sample.
+
+## Start here
+
+- [Quick start and route setup](README.md)
+- [Skill for Claude Code and Codex CLI](skills/commitment-ledger/SKILL.md)
+- [Chat-only draft prompt](skills/commitment-ledger/references/chat-prompt.txt)
+- [V1 list format, checker and Desk import](skills/commitment-ledger/references/list-format.md)
+- [Fictional Acme example](examples/acme-rollout.v1.json)
+- [Design and expected answers](docs/DESIGN.md)
+
+## Chat routes
+
+Tested December 6, 2026 with the current chat-only prompt on Gemini, ChatGPT, Claude and the free Copilot at copilot.com, using 8 test packets that cover all 7 design cases. Gemini, ChatGPT and Claude passed all 8. Free Copilot passed 6: it ignored a short client reply that moved a deadline (twice in a row) and kept a bounced delivery Open instead of Unresolved. Microsoft 365 Copilot was not tested. Whichever app you use, check each due date and status against its quotes before relying on the list.
+
+- Claude (tested in chat). Start a browser chat at claude.ai. <https://support.claude.com/en/articles/8114491-get-started-with-claude>
+- ChatGPT (tested in chat). At chatgpt.com, select New chat and use the message box. <https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq>
+- Google Gemini (tested in chat). Open the Gemini web app and select New chat. <https://support.google.com/gemini/answer/13275745?hl=en>
+- Microsoft Copilot (free consumer, tested in chat). The maintainer used copilot.microsoft.com. Use the free browser chat with a personal Microsoft account. <https://support.microsoft.com/en-gb/microsoft-365-copilot/what-s-the-difference-between-microsoft-copilot-free-and-copilot-in-microsoft-365>
+- Microsoft 365 Copilot (work accounts). Untested. Sign in to browser Copilot with a work or school account and choose Chat. <https://support.microsoft.com/en-us/microsoft-365-copilot/get-started-with-microsoft-365-copilot-chat>
+
+## License
+
+- [Apache 2.0 license](LICENSE)
+- [Copyright notice](NOTICE)

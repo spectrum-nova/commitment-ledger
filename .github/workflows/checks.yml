@@ -1,0 +1,69 @@
+name: checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Check design files and example
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { resolve } from 'node:path';
+
+          const paths = [
+            'docs/DESIGN.md',
+            'examples/acme-rollout.v1.json',
+            'skills/commitment-ledger/SKILL.md',
+            'skills/commitment-ledger/references/chat-prompt.txt',
+            'llms.txt',
+          ];
+          for (const path of paths) {
+            const body = readFileSync(path, 'utf8');
+            assert.ok(body.trim(), path + ' is empty');
+            assert.doesNotMatch(body, /[\u2013\u2014]/u, path + ' uses a long dash');
+            assert.doesNotMatch(body, /^\s*\|.*\|\s*$/m, path + ' contains a table');
+          }
+
+          const skill = readFileSync('skills/commitment-ledger/SKILL.md', 'utf8');
+          assert.match(skill, /^---\nname: commitment-ledger\ndescription: [^\n]+\n/);
+          for (const [, link] of readFileSync('llms.txt', 'utf8').matchAll(/\]\(([^)]+)\)/g)) {
+            assert.ok(readFileSync(resolve(link), 'utf8').trim(), link + ' is empty');
+          }
+
+          const sample = JSON.parse(readFileSync('examples/acme-rollout.v1.json', 'utf8'));
+          assert.equal(sample.format, 'commitment-ledger');
+          assert.equal(sample.version, 1);
+          assert.deepEqual(sample.commitments.map(({ owner, due, status, completion }) =>
+            [owner, due, status, completion]), [
+            ['Dana', '2026-11-23', 'Open', null],
+            ['Alex at Acme', null, 'Open', null],
+          ]);
+          const [dana, alex] = sample.commitments;
+          assert.equal(dana.history.find(({ id }) => id === dana.dueEvidenceId)?.quote,
+            'Monday works for us instead.');
+          assert.equal(alex.dueEvidenceId, null);
+          assert.equal(dana.intendedRecipient.name, 'Acme');
+          assert.equal(alex.intendedRecipient.evidenceId, alex.history[0].id);
+          console.log('Design files and Acme sample passed.');
+          NODE
+      - name: Check importer and list validation
+        run: node --test test/check-list.test.mjs
