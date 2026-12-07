@@ -43,7 +43,7 @@
           "effect": "Draft ready. Delivery unconfirmed."
         }
       ],
-      "questions": []
+      "questions": ["Did Dana send the final rollout plan to Acme, and on what date?"]
     },
     {
       "id": "acme-test-account",

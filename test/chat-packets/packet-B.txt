@@ -1,0 +1,16 @@
+Meeting date: November 25, 2026
+Perspective: We are Dana's team. Acme is our only client.
+
+Earlier list (carried forward on November 24, 2026):
+1. Dana. Send the rollout plan to Acme. Completed. Due Monday, November 23, 2026.
+   - Kickoff call notes, November 16, 2026. Dana: "I'll send the rollout plan Friday." Set the original due date, Friday, November 20, 2026.
+   - Email from Alex at Acme, November 19, 2026. Alex at Acme: "Monday works for us instead." Moved the due date to Monday, November 23, 2026.
+   - Team chat, November 20, 2026. Dana: "The draft is ready." Not proof of delivery, so the item stayed Open.
+   - Weekly status note, November 24, 2026. Dana: "Dana sent the rollout plan to the client Monday morning." Proof of delivery to Acme, our only client. Confirmed by Dana. Status changed from Open to Completed.
+2. Alex at Acme. Ask IT about a test account. Open. No date given.
+   - On the call (no date). Alex at Acme: "I'll ask IT about a test account."
+
+New notes:
+[Weekly status note, November 24, 2026]
+Speaker: Dana
+Dana: Dana sent the rollout plan to the client Monday morning.
