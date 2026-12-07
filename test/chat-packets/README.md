@@ -1,6 +1,8 @@
 # Chat test packets
 
-All notes are fictional. The December 6, 2026 run used K1 to K3 and A to E with the prompt in use that day. F to J cover the later evidence rules.
+All notes are fictional. F to J cover the later evidence rules.
+
+See the [December 6, 2026 chat testing results](../../README.md#chat) in the README.
 
 - A covers conflicting deadlines.
 - B covers a repeated note.
