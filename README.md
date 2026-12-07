@@ -2,13 +2,80 @@
 
 **Receipts for every promise.** Who promised what, by when, with the exact quote as proof.
 
+The quote shows what your notes say. It cannot prove the notes themselves are true or complete.
+
 Commitment Ledger is a tool and agent skill that records who agreed to do what, when it is due and which exact source quote supports the deadline or delivery. It carries the list into the next meeting without dropping earlier changes or open questions.
 
-## Quick start
+## Try it in 2 minutes
 
-1. **Install the skill.** Copy the whole `skills/commitment-ledger` folder from this checkout into a Codex CLI or Claude Code project. Use the commands below and run the client from that project's root.
-2. **Or paste the prompt.** Start a fresh chat using one of the chat routes below. Paste the [chat-only prompt](skills/commitment-ledger/references/chat-prompt.txt), dated and labeled notes, whose side counts as ours, and the prior list if you have one. The answer starts with "Draft, not checked". For JSON, ask for it explicitly and supply the [v1 sample](examples/acme-rollout.v1.json).
-3. **Check a saved list locally.** Use Node 22 or newer to run the checker on the proposed v1 file before carrying it forward. Exit 0 means valid. Exit 1 identifies a data or evidence problem. Exit 2 means the checker could not read the file or use the command.
+In a fresh chat, paste the [chat-only prompt](skills/commitment-ledger/references/chat-prompt.txt) and then this block of fictional notes. See [chat routes and test results](#chat).
+
+```text
+Meeting date: November 20, 2026
+Perspective: Dana's organization is our side. Acme is the only client and the agreed recipient of the rollout plan.
+
+November 16, 2026 | Acme kickoff
+Dana: I'll send the rollout plan Friday.
+
+Undated | On the call
+Alex at Acme: I'll ask IT about a test account.
+
+November 19, 2026 | Email from Alex at Acme
+Alex at Acme: Monday works for us instead.
+
+November 20, 2026 | Team chat
+Dana: The draft is ready.
+```
+
+Expect a readable result headed "Draft, not checked".
+
+- **Dana, send the rollout plan.** Open. Due Monday, November 23, 2026, moved from Friday, November 20.
+- **Alex at Acme, ask IT about a test account.** Open. No date given.
+- **Follow-up.** Did Dana send the final rollout plan to Acme, and on what date?
+
+## Before you paste real notes
+
+Pasting notes into a chat app shares them with its provider. Use an account approved for that data.
+
+Saved files, including sources, notes and Desk imports, keep the full note text. Treat them as confidential as the originals. Desk is the [Executive Operating Desk demo](https://desk.spectrumnovaholdings.com).
+
+## Preparing your notes
+
+Give each note a date and a speaker label. Mark a missing date as undated. If all you have is an AI meeting summary, ask your AI to rewrite it as dated lines in `Name: sentence` format using only the dates, speakers and statements in the summary. Tell it to leave any missing date or speaker unknown.
+
+## For agents and developers
+
+### Install the skill
+
+Copy the whole `skills/commitment-ledger` folder from this checkout into a Codex CLI or Claude Code project. Run the client from that project's root.
+
+#### Codex CLI
+
+With Codex already installed, set `LEDGER_CHECKOUT` to the absolute path of this checkout. From the root of the project where you want the skill, copy the folder.
+
+```sh
+mkdir -p .agents/skills
+cp -R "$LEDGER_CHECKOUT/skills/commitment-ledger" .agents/skills/
+codex
+```
+
+Open the `/skills` chooser and select `commitment-ledger`, or type `$commitment-ledger`. Give it the paths to your notes and prior list. To save the result, name a new output path. [Codex skill setup](https://developers.openai.com/codex/skills)
+
+#### Claude Code
+
+With Claude Code already installed, set `LEDGER_CHECKOUT` to the absolute path of this checkout. From the root of the target project, copy the folder and start Claude Code.
+
+```sh
+mkdir -p .claude/skills
+cp -R "$LEDGER_CHECKOUT/skills/commitment-ledger" .claude/skills/
+claude
+```
+
+Use `/commitment-ledger` with the paths to your notes and prior list. [Claude Code skill setup](https://code.claude.com/docs/en/skills)
+
+### Check a saved list locally
+
+Use Node 22 or newer to run the checker on the proposed v1 file before carrying it forward. Exit 0 means valid. Exit 1 identifies a data or evidence problem. Exit 2 means the checker could not read the file, use the command or run on the installed Node version.
 
 ```sh
 node skills/commitment-ledger/scripts/check-list.mjs examples/acme-rollout.v1.json
@@ -24,7 +91,7 @@ node skills/commitment-ledger/scripts/check-list.mjs list.json --sources sources
 
 Include any original notes needed to verify history you carry forward. The [format reference](skills/commitment-ledger/references/list-format.md#validate-a-list) explains what the checker compares.
 
-### How to label your notes
+#### Speaker labels for the checker
 
 When you pass `--notes`, the original note must name the speaker of any delivery, cancellation or deadline-change proof. Use one of these forms.
 
@@ -34,35 +101,25 @@ When you pass `--notes`, the original note must name the speaker of any delivery
 
 If the quote has no clear speaker, ask who said it and when. Keep a pending delivery or cancellation Open and leave an established deadline in place.
 
-## Set up a route
+### Optional Desk import
 
-### Codex CLI
-
-With Codex already installed, set `LEDGER_CHECKOUT` to the absolute path of this checkout. From the root of the project where you want the skill, copy the folder.
+From the checkout, run the importer to print the proposed Ledger on stdout and questions on stderr.
 
 ```sh
-mkdir -p .agents/skills
-cp -R "$LEDGER_CHECKOUT/skills/commitment-ledger" .agents/skills/
-codex
+node skills/commitment-ledger/scripts/check-list.mjs --import-desk path/to/desk.json
 ```
 
-Open the `/skills` chooser and select `commitment-ledger`, or type `$commitment-ledger`. Give it the paths to your notes and prior list. To save the result, name a new output path. [Codex skill setup](https://developers.openai.com/codex/skills)
+Add `--existing path/to/ledger.json` when replaying an import into a prior Ledger. The importer keeps the original Desk export and reopens an unproved closure with a question. Save the proposal to a new file and check it before carrying it forward. See [v1 format and import](skills/commitment-ledger/references/list-format.md).
 
-### Claude Code
+### Versions and contributions
 
-With Claude Code already installed, set `LEDGER_CHECKOUT` to the absolute path of this checkout. From the root of the target project, copy the folder and start Claude Code.
+The checker reads Ledger v1 and imports Desk v1. See the [format reference](skills/commitment-ledger/references/list-format.md) for version compatibility. Use fictional data in bug reports and proposed changes. Run `node --test test/check-list.test.mjs` before opening a pull request.
 
-```sh
-mkdir -p .claude/skills
-cp -R "$LEDGER_CHECKOUT/skills/commitment-ledger" .claude/skills/
-claude
-```
+## Chat
 
-Use `/commitment-ledger` with the paths to your notes and prior list. [Claude Code skill setup](https://code.claude.com/docs/en/skills)
+Start a fresh chat and paste the [chat-only prompt](skills/commitment-ledger/references/chat-prompt.txt), your dated and labeled notes, whose side counts as ours, and the prior list if you have one. The answer starts with "Draft, not checked". For JSON, ask for it explicitly and supply the [v1 sample](examples/acme-rollout.v1.json).
 
-### Chat
-
-Tested December 6, 2026 with the current chat-only prompt on Gemini, ChatGPT, Claude and the free Copilot at copilot.com, using 8 test packets that cover all 7 design cases. Gemini, ChatGPT and Claude passed all 8. Free Copilot passed 6: it ignored a short client reply that moved a deadline (twice in a row) and kept a bounced delivery Open instead of Unresolved. Microsoft 365 Copilot was not tested. Whichever app you use, check each due date and status against its quotes before relying on the list. Use an account approved for the notes. The pasted prompt returns a readable draft, with an Unvalidated JSON block only if requested with the v1 sample.
+The December 6, 2026 results predate the evidence rule changes in PR B. The tests used packets K1 to K3 and A to E on Gemini, ChatGPT, Claude and the free Copilot at copilot.com. Those eight [chat test packets](test/chat-packets/) cover all seven design cases. Gemini, ChatGPT and Claude passed all 8. Free Copilot passed 6: it ignored a short client reply that moved a deadline (twice in a row) and kept a bounced delivery Open instead of Unresolved. Microsoft 365 Copilot was not tested. Whichever app you use, check each due date and status against its quotes before relying on the list. Use an account approved for the notes. The pasted prompt returns a readable draft, with an Unvalidated JSON block only if requested with the v1 sample.
 
 - **Claude (tested in chat).** Start a chat in the browser at claude.ai, then paste the prompt and notes. [Claude setup](https://support.claude.com/en/articles/8114491-get-started-with-claude)
 - **ChatGPT (tested in chat).** At chatgpt.com, select New chat and paste the prompt and notes into the message box. [ChatGPT setup](https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq)
@@ -79,23 +136,9 @@ The [sample JSON](examples/acme-rollout.v1.json) should pass the checker and giv
 
 If a named source later says “Dana sent the rollout plan to the client Monday morning.” in a dated note, the list can mark Dana Completed when the agreement identifies Acme as the client. The [design examples](docs/DESIGN.md#examples-with-expected-answers) also cover conflicting dates, replay, internal hand-offs and conditional promises.
 
-## Desk import
-
-From the checkout, run the importer to print the proposed Ledger on stdout and questions on stderr.
-
-```sh
-node skills/commitment-ledger/scripts/check-list.mjs --import-desk path/to/desk.json
-```
-
-Add `--existing path/to/ledger.json` when replaying an import into a prior Ledger. The importer keeps the original Desk export and reopens an unproved closure with a question. Save the proposal to a new file and check it before carrying it forward. See [v1 format and import](skills/commitment-ledger/references/list-format.md).
-
 ## Data handling
 
 Use only the notes and files you are authorized to share. The checker and importer run locally without an account or network access. A chat or CLI model receives the notes you give it for processing. Follow your account's data policy and avoid connected sources when working with a supplied list. Keep the original notes and imported exports in approved storage.
-
-## Versions and contributions
-
-The checker reads Ledger v1 and imports Desk v1. See the [format reference](skills/commitment-ledger/references/list-format.md) for version compatibility. Use fictional data in bug reports and proposed changes. Run `node --test test/check-list.test.mjs` before opening a pull request.
 
 ## License
 

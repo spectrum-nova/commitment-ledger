@@ -6,7 +6,7 @@ Give the installed skill dated, labeled notes and a prior list when available. T
 
 ## Start here
 
-- [Quick start and route setup](README.md)
+- [Try it in 2 minutes and set up a route](README.md)
 - [Skill for Claude Code and Codex CLI](skills/commitment-ledger/SKILL.md)
 - [Chat-only draft prompt](skills/commitment-ledger/references/chat-prompt.txt)
 - [V1 list format, checker and Desk import](skills/commitment-ledger/references/list-format.md)
@@ -15,7 +15,7 @@ Give the installed skill dated, labeled notes and a prior list when available. T
 
 ## Chat routes
 
-Tested December 6, 2026 with the current chat-only prompt on Gemini, ChatGPT, Claude and the free Copilot at copilot.com, using 8 test packets that cover all 7 design cases. Gemini, ChatGPT and Claude passed all 8. Free Copilot passed 6: it ignored a short client reply that moved a deadline (twice in a row) and kept a bounced delivery Open instead of Unresolved. Microsoft 365 Copilot was not tested. Whichever app you use, check each due date and status against its quotes before relying on the list.
+See the [December 6, 2026 chat testing results][chat-results] in the README.
 
 - Claude (tested in chat). Start a browser chat at claude.ai. <https://support.claude.com/en/articles/8114491-get-started-with-claude>
 - ChatGPT (tested in chat). At chatgpt.com, select New chat and use the message box. <https://help.openai.com/en/articles/12677804-what-is-chatgpt-faq>
@@ -27,3 +27,5 @@ Tested December 6, 2026 with the current chat-only prompt on Gemini, ChatGPT, Cl
 
 - [Apache 2.0 license](LICENSE)
 - [Copyright notice](NOTICE)
+
+[chat-results]: README.md#chat

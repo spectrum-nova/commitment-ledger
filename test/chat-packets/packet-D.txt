@@ -1,0 +1,33 @@
+Meeting date: November 24, 2026
+Perspective: We are Dana's team. Acme is our only client, and the rollout plan is for Acme.
+
+Earlier list: none yet.
+
+New notes:
+[Kickoff call notes, November 16, 2026]
+Dana: I'll send the rollout plan Friday.
+
+[On the call]
+Alex at Acme: I'll ask IT about a test account.
+
+[Email from Alex at Acme, November 19, 2026]
+From: Alex at Acme
+Alex at Acme: Monday works for us instead.
+
+[Team chat, November 20, 2026]
+Dana: The draft is ready.
+
+[Weekly status note, November 24, 2026]
+Speaker: Dana
+Dana: Dana sent the rollout plan.
+
+[Team chat, November 24, 2026]
+Dana: Dana sent the rollout plan to Beta.
+
+[Review log, November 24, 2026]
+Speaker: Dana
+Dana: Dana sent the rollout plan to an internal reviewer.
+
+[Email from Dana, November 24, 2026]
+From: Dana
+Dana: I sent a draft of the rollout plan to the client.

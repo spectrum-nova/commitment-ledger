@@ -66,6 +66,31 @@ function completedWith(entry, recipient = 'Acme') {
 
 const weekTwo = evidence('delivery-24', 'Dana sent the rollout plan to the client Monday morning.');
 
+test('Node below 22 exits with version guidance before reading input', () => {
+  const preload = `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    Object.defineProperty(process.versions, 'node', { value: '20.19.0' });
+    Object.defineProperty(process, 'version', { value: 'v20.19.0' });
+    fs.readFileSync = () => {
+      process.stderr.write('Unexpected file read\\n');
+      throw new Error('Input was read before the Node version check.');
+    };
+    syncBuiltinESMExports();
+  `;
+  const module = 'data:text/javascript,' + encodeURIComponent(preload);
+  for (const args of [['list.json'], ['--import-desk', 'desk.json']]) {
+    const result = spawnSync(process.execPath, ['--import', module, command, ...args], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stderr, 'Commitment Ledger needs Node 22 or newer. You have v20.19.0.\n');
+    assert.equal(result.stdout, '');
+  }
+});
+
 test('Acme rollout keeps both promises Open, moves the date to Nov 23, and keeps all four quotes', t => {
   verify(t, sample);
   assert.deepEqual(sample.commitments.map(row => [row.owner, row.due, row.status]), [
@@ -483,7 +508,10 @@ test('unknown fields survive an update and serialization at every level without 
   assert.deepEqual(plain.authorityFuture.array.slice(0, 2), [null, 'x']);
   assert.equal(plain.commitments[0].newHistoryField, undefined);
   assert.deepEqual(plain.commitments[0].history[0].newHistoryField, [true, { precision: Infinity }]);
-  assert.deepEqual(plain.commitments[0].questions, ['Can you share the final plan?']);
+  assert.deepEqual(plain.commitments[0].questions, [
+    ...sample.commitments[0].questions,
+    'Can you share the final plan?',
+  ]);
   verify(t, encoded);
 });
 
@@ -1278,4 +1306,254 @@ test('earlier delivery proof must name the speaker before it can establish a lat
     const result = dir.run('list.json', ...manifest, ...args);
     assert.equal(result.status, 0, result.stderr);
   }
+});
+
+test('direct receipt and sharing or uploading the promised item prove delivery', t => {
+  for (const [quote, speaker] of [
+    ['Acme has the rollout plan.', 'Alex at Acme'],
+    ['Acme has received the rollout plan.', 'Alex at Acme'],
+    ['Dana has delivered the rollout plan to Acme.', 'Dana'],
+    ['Acme got the rollout plan from Dana.', 'Alex at Acme'],
+    ['Dana got the rollout plan over to Acme.', 'Dana'],
+    ['Dana shared the rollout plan with Acme.', 'Dana'],
+    ['Dana uploaded the rollout plan to Acme.', 'Dana'],
+    ["I uploaded the rollout plan to Acme's portal.", 'Dana'],
+    ['The rollout plan was shared with Acme.', 'Dana'],
+    ["The rollout plan was uploaded to Acme's portal.", 'Dana'],
+  ]) verifySourceProof(t, fallbackLedger(quote, '2026-11-24', speaker), 0);
+  verify(t, fallbackLedger('Dana uploaded the rollout plan to Acme.'));
+  verify(t, fallbackLedger("The rollout plan was uploaded to Acme's portal."));
+});
+
+test('questions and comments are not receipt of the promised item', t => {
+  for (const quote of [
+    'Acme has questions about the rollout plan.',
+    'Acme has questions on how Dana sent the rollout plan.',
+    'Acme has delivered the rollout plan.',
+    'Acme has received comments on the rollout plan.',
+    'Acme got comments on the rollout plan.',
+    'Acme has notes on the rollout plan.',
+    'Dana got comments on the rollout plan over to Acme.',
+    'Acme got comments on the rollout plan shared by Dana.',
+    'Dana uploaded the rollout plan while Acme was on the call.',
+    'Dana shared the rollout plan while Acme was on the call.',
+  ]) {
+    const ledger = fallbackLedger(quote, '2026-11-24', 'Alex at Acme');
+    verifySourceProof(t, ledger, 1);
+    const row = ledger.commitments[0];
+    row.status = 'Open';
+    row.completion = null;
+    row.questions = ['Did Acme receive the rollout plan itself?'];
+    verifySourceProof(t, ledger, 0);
+  }
+});
+
+function weekdayDeadline(noteDate, quote, due = null) {
+  const ledger = structuredClone(sample);
+  const row = ledger.commitments[0];
+  row.history = [evidence('weekday-promise', quote, noteDate)];
+  row.due = due;
+  row.dueEvidenceId = due ? row.history[0].id : null;
+  row.questions = due ? [] : ['Which week did Dana mean by Friday?'];
+  return ledger;
+}
+
+test('a matching bare weekday keeps the quote and asks about the week', t => {
+  const quote = "I'll send the rollout plan Friday.";
+  const ledger = weekdayDeadline('2026-11-20', quote);
+  verify(t, ledger);
+  withSources(t, ledger);
+  assert.equal(ledger.commitments[0].history[0].quote, quote);
+  withSources(t, weekdayDeadline('2026-11-19', quote, '2026-11-20'));
+  withSources(t, weekdayDeadline('2026-11-20', "I'll send the rollout plan today.", '2026-11-20'));
+  withSources(t, weekdayDeadline('2026-11-20', "I'll send the rollout plan Friday, November 20, 2026.", '2026-11-20'));
+});
+
+test('a matching bare weekday refuses an invented deadline or a missing week question', t => {
+  const quote = "I'll send the rollout plan Friday.";
+  for (const picked of ['2026-11-20', '2026-11-27']) {
+    withSources(t, weekdayDeadline('2026-11-20', quote, picked), 1, /which week/i);
+  }
+  const ledger = weekdayDeadline('2026-11-20', quote);
+  ledger.commitments[0].questions = [];
+  withSources(t, ledger, 1, /which week/i);
+});
+
+function internalCancellation(quote, speaker = 'Dana', date = '2026-11-24') {
+  const ledger = cancelled(quote, date, speaker);
+  const row = ledger.commitments[0];
+  row.title = 'Update the internal checklist';
+  row.intendedRecipient = { kind: 'none', name: null, party: null, basis: null };
+  row.history = [
+    evidence('internal-promise', "I'll update the internal checklist.", '2026-11-16'),
+    row.history.at(-1),
+  ];
+  row.due = null;
+  row.dueEvidenceId = null;
+  row.questions = [];
+  return ledger;
+}
+
+test('a dated owner statement can cancel an internal action', t => {
+  for (const quote of [
+    "I'm dropping the internal checklist.",
+    "I'm dropping the internal checklist because we switched to the register.",
+    "I won't update the internal checklist.",
+    'I no longer need to update the internal checklist.',
+  ]) {
+    const ledger = internalCancellation(quote);
+    verify(t, ledger);
+    withSources(t, ledger);
+  }
+});
+
+test('tentative, undated or non-owner internal cancellation is refused', t => {
+  for (const args of [
+    ['Maybe I should drop the internal checklist.'],
+    ['Should I drop the internal checklist?'],
+    ['I watched Riley drop the internal checklist.'],
+    ["I won't file the internal checklist."],
+    ["I won't update the internal checklist before the audit."],
+    ["I won't update the internal checklist on Friday."],
+    ["I won't update the internal checklist because I might do it next week."],
+    ["I won't update the internal checklist because I'll do it next week."],
+    ['Drop the internal checklist.', 'Alex at Acme'],
+    ['Drop the internal checklist.', 'Dana', null],
+  ]) withSources(t, internalCancellation(...args), 1, /cancellationEvidenceId/);
+});
+
+function draftCompletion(quote) {
+  const ledger = fallbackLedger(quote);
+  const row = ledger.commitments[0];
+  row.title = 'Send a draft of the rollout plan';
+  row.history[0].quote = "I'll send a draft of the rollout plan Friday.";
+  return ledger;
+}
+
+test('delivery of the draft completes a promise to send the draft', t => {
+  for (const quote of [
+    'I sent a draft of the rollout plan to Acme.',
+    'I sent the rollout plan draft to Acme.',
+    'I sent the draft rollout plan to Acme.',
+    'Dana sent the rollout plan draft to Acme for review.',
+  ]) {
+    const ledger = draftCompletion(quote);
+    verify(t, ledger);
+    verifySourceProof(t, ledger, 0);
+  }
+});
+
+test('a draft does not close a final-item promise or excuse a wrong recipient', t => {
+  const quote = 'I sent a draft of the rollout plan to Acme.';
+  verifySourceProof(t, fallbackLedger(quote), 1);
+  const relabeledFinal = draftCompletion(quote);
+  relabeledFinal.commitments[0].history[0].quote = "I'll send the rollout plan Friday.";
+  relabeledFinal.commitments[0].due = null;
+  relabeledFinal.commitments[0].dueEvidenceId = null;
+  verify(t, relabeledFinal, 1, /completion/);
+  for (const promise of [
+    "I'll send a summary about the rollout plan draft.",
+    "I'll send a draft of the rollout plan announcement.",
+  ]) {
+    const relabeled = draftCompletion('Dana sent the rollout plan draft to Acme.');
+    const row = relabeled.commitments[0];
+    row.history = [{ ...row.history[0], quote: promise }, row.history.at(-1)];
+    row.due = null;
+    row.dueEvidenceId = null;
+    verify(t, relabeled, 1, /completion/);
+    verifySourceProof(t, relabeled, 1);
+  }
+  verifySourceProof(t, draftCompletion('I sent a draft of the rollout plan to Beta.'), 1);
+  verifySourceProof(t, draftCompletion('I sent a draft of the rollout plan to Beta for review.'), 1);
+  verifySourceProof(t, draftCompletion('I sent a draft of the rollout plan to Acme for internal review.'), 1);
+  verifySourceProof(t, fallbackLedger('I sent a draft of the rollout plan to Acme for review.'), 1);
+  verifySourceProof(t, draftCompletion('The draft of the rollout plan is ready for internal review.'), 1);
+});
+
+test('a short reply moves the one replaceable date even when a past call is mentioned', t => {
+  verify(t, sample);
+  withSources(t, sample, 0, undefined, sources => {
+    const reply = sources.find(source => source.id === 'acme-deadline-2026-11-19');
+    reply.text = 'We spoke on Wednesday. The workshop finished Tuesday. The audit ended Monday. ' + reply.text;
+  });
+});
+
+test('a short reply cannot move a date with a scheduled call in the same message or thread', t => {
+  const addCall = sources => {
+    const reply = sources.find(source => source.id === 'acme-deadline-2026-11-19');
+    reply.text = 'Our review call is Friday. ' + reply.text;
+  };
+  withSources(t, sample, 1, /which item/i, addCall);
+  withSources(t, sample, 1, /which item/i, sources => {
+    sources.find(source => source.id === 'acme-deadline-2026-11-19').text =
+      'Training starts Friday. Monday works for us instead.';
+  });
+  const compoundDate = sources => {
+    sources.find(source => source.id === 'acme-deadline-2026-11-19').text =
+      'We met on Wednesday and the checkout call is Friday. Monday works for us instead.';
+  };
+  withSources(t, sample, 1, /which item/i, compoundDate);
+  const subordinateDate = sources => {
+    sources.find(source => source.id === 'acme-deadline-2026-11-19').text =
+      'Our checkout call is Friday even though we spoke Wednesday. Monday works for us instead.';
+  };
+  withSources(t, sample, 1, /which item/i, subordinateDate);
+  withSources(t, sample, 1, /which item/i, sources => {
+    sources.find(source => source.id === 'acme-deadline-2026-11-19').text =
+      'We had Friday reserved for the checkout call. Monday works for us instead.';
+  });
+  const prior = structuredClone(sample);
+  const row = prior.commitments[0];
+  row.due = '2026-11-20';
+  row.dueEvidenceId = row.history[0].id;
+  row.questions = ['Which item should move to Monday, the rollout plan or the review call?'];
+  withSources(t, prior, 0, undefined, addCall);
+  withSources(t, prior, 0, undefined, compoundDate);
+  withSources(t, prior, 0, undefined, subordinateDate);
+
+  row.due = null;
+  row.dueEvidenceId = null;
+  withSources(t, prior, 1, /due:.*keep any established deadline/i, addCall);
+
+  const { dir } = speakerNotes(t);
+  const original = "Message-ID: <reply@example.test>\nIn-Reply-To: <call@example.test>\n\n";
+  dir.put('original.txt', original + "Dana: I'll send the rollout plan Friday.\nAlex at Acme: Monday works for us instead.\nDana: The draft is ready.");
+  const call = 'Dana: ' + weekTwo.quote + '\nAlex at Acme: Our review call is scheduled for Friday, November 20, 2026.';
+  dir.put('update.md', 'Message-ID: <call@example.test>\n\n' + call);
+  const args = ['--notes', 'original.txt', 'update.md', 'other.txt'];
+  const result = dir.run('list.json', ...args);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /which item/i);
+
+  dir.put('update.md', 'Message-ID: <separate@example.test>\n\n' + call);
+  const separate = dir.run('list.json', ...args);
+  assert.equal(separate.status, 0, separate.stderr);
+
+  withSources(t, sample, 1, /which item/i, sources => {
+    sources.find(source => source.id === 'acme-deadline-2026-11-19').text =
+      'Thread: Acme handoff\n\nMonday works for us instead.';
+    sources.push({ id: 'thread-schedule', date: '2026-11-18',
+      text: 'Thread: Acme handoff\n\nThe materials rehearsal is November 20, 2026.' });
+  });
+});
+
+test('a short reply needs an existing date and cannot choose between two promises', t => {
+  const withoutPriorDate = structuredClone(sample);
+  withoutPriorDate.commitments[0].history[0].quote = "I'll send the rollout plan.";
+  verify(t, withoutPriorDate, 1, /which item/i);
+
+  const undated = structuredClone(sample);
+  undated.commitments[0].history[1].sourceDate = null;
+  undated.commitments[0].history[1].quote = 'November 23, 2026 works for us instead.';
+  verify(t, undated, 1, /which item/i);
+
+  const two = structuredClone(sample);
+  const second = two.commitments[1];
+  second.title = 'Send the pricing sheet';
+  second.owner = 'Dana';
+  second.intendedRecipient = { ...two.commitments[0].intendedRecipient };
+  second.history = [evidence('second-due', "I'll send the pricing sheet Friday.", '2026-11-16')];
+  second.due = '2026-11-20';
+  second.dueEvidenceId = second.history[0].id;
+  verify(t, two, 1, /which item/i);
 });

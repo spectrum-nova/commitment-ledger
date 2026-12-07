@@ -18,14 +18,14 @@ const relativeWords = new RegExp(
   "\\b(?:(next|this coming|this) )?(today|tomorrow|" + days.join("|") + ")\\b", "gi",
 );
 const notProof = /\b(?:not|never|maybe|might|but|if|unless|unsent|pending|wrong|different|another|drafts?)\b/i;
-const deliveryActions = "send|deliver|submit|email|provide|share|forward|give|hand|transmit|distribute|present|issue|mail";
+const deliveryActions = "send|deliver|submit|email|provide|share|forward|give|hand|transmit|distribute|present|issue|mail|upload";
 const needRecipient = new RegExp("^(" + deliveryActions + "|ask|tell|contact|notify)\\s", "i");
 const documentedActions = new Map([
   ["send", "sent"], ["deliver", "delivered"], ["submit", "submitted"],
   ["email", "emailed"], ["provide", "provided"], ["share", "shared"],
   ["forward", "forwarded"], ["give", "gave"], ["hand", "handed"],
   ["transmit", "transmitted"], ["distribute", "distributed"], ["present", "presented"],
-  ["issue", "issued"], ["mail", "mailed"], ["ask", "asked"], ["tell", "told"],
+  ["issue", "issued"], ["mail", "mailed"], ["upload", "uploaded"], ["ask", "asked"], ["tell", "told"],
   ["contact", "contacted"], ["notify", "notified"], ["update", "updated"],
   ["finish", "finished"], ["complete", "completed"], ["review", "reviewed"],
   ["sign", "signed"], ["approve", "approved"], ["publish", "published"],
@@ -134,16 +134,30 @@ function datedWords(text, anchor) {
   }))].filter(Boolean);
 }
 
+const noDeadline = { dates: [], needsWeek: false };
+const shortDateReply = /^(.+?) works for (?:us|me|the team)(?: instead)?$/;
+const weekQuestion = "Which week is meant by the weekday in the quoted deadline?";
+const shortReplyQuestion = "Which item does the short date reply change? Keep any established deadline.";
+
+function deadlineDates(text, anchor) {
+  const dates = datedWords(text, anchor);
+  if (!dates.includes(anchor) || calendarWords(text).length) return { dates, needsWeek: false };
+  const sourceWeekday = days[new Date(anchor + "T00:00:00Z").getUTCDay()];
+  const needsWeek = [...text.matchAll(relativeWords)].some(([, qualifier, word]) =>
+    !qualifier && norm(word) === norm(sourceWeekday));
+  return needsWeek ? { dates: [], needsWeek } : { dates, needsWeek };
+}
+
 function dateClaim(entry, title) {
   const quote = entry.quote;
-  if (/\?|\b(?:could|might|maybe|tentative|proposed)\b/i.test(quote)) return [];
+  if (/\?|\b(?:could|might|maybe|tentative|proposed)\b/i.test(quote)) return noDeadline;
   const statement = norm(stripStop(quote));
-  const acknowledgement = /^(.+?) works for (?:us|me|the team)(?: instead)?$/.exec(statement);
+  const acknowledgement = shortDateReply.exec(statement);
   if (acknowledgement) return duePhrase(acknowledgement[1], entry.sourceDate);
 
   const action = norm(stripStop(title));
   const item = action.replace(/^\S+\s+/, "").split(" to ")[0];
-  if (item === action) return [];
+  if (item === action) return noDeadline;
   const itemPattern = escapeRegex(item.replace(/^the /, ""));
   const schedule = new RegExp("^(?:the )?" + itemPattern
     + "(?: deadline)? (?:is due|will be due|is scheduled for|deadline is|is now due|"
@@ -153,9 +167,9 @@ function dateClaim(entry, title) {
     return duePhrase(shift?.[1] ?? schedule[1], entry.sourceDate);
   }
   const agreement = promisedAction(quote);
-  if (!agreement) return [];
+  if (!agreement) return noDeadline;
   const actionText = agreement[2].split(/\s+(?:if|unless|provided that|subject to)\b/i)[0];
-  if (!actionText.startsWith(action + " ")) return [];
+  if (!actionText.startsWith(action + " ")) return noDeadline;
   const tail = actionText.slice(action.length + 1);
   const statementTail = tail.startsWith("to ") ? destinationAndTime(tail.slice(3)).time : tail;
   return duePhrase(statementTail.replace(/ instead$/, ""), entry.sourceDate);
@@ -164,16 +178,16 @@ function dateClaim(entry, title) {
 function duePhrase(value, anchor) {
   const phrase = value.replace(/^(?:on|by|to) /, "");
   if (timeSuffix(phrase) || new RegExp("^this (?:" + days.join("|") + ")$", "i").test(phrase)) {
-    return datedWords(phrase, anchor);
+    return deadlineDates(phrase, anchor);
   }
-  return [];
+  return noDeadline;
 }
 
 function noteDeadlineOrder(history, row) {
   const target = row.intendedRecipient;
   const origin = target?.basis === "source" && history.find(entry =>
     entry.id === target.evidenceId && entry.sourceDate === null && promisedAction(entry.quote)
-    && dateClaim(entry, row.title).some(date => calendarWords(entry.quote).includes(date)));
+    && dateClaim(entry, row.title).dates.some(date => calendarWords(entry.quote).includes(date)));
   return [...history].sort((left, right) => {
     const byOrigin = Number(right === origin) - Number(left === origin);
     const byDate = (left.sourceDate ?? "9999-99-99").localeCompare(right.sourceDate ?? "9999-99-99");
@@ -181,42 +195,117 @@ function noteDeadlineOrder(history, row) {
   });
 }
 
-function dueClaims(history, row, evidence) {
-  const established = new Set();
-  const ordered = evidence?.notes.length ? noteDeadlineOrder(history, row) : history;
-  return ordered.map(entry => {
-    const original = dateClaim(entry, row.title);
-    const sourced = original.length ? [] : sourcedDueChange(entry, row, evidence);
-    const dates = original.length ? original : sourced;
-    const revision = original.length === 1
-      && /\b(?:instead|moved|changed|rescheduled|replaced|new deadline)\b/i.test(entry.quote);
-    const changesDate = revision || sourced.length
-      || (established.size > 0 && dates.some(date => established.size !== 1 || !established.has(date)));
-    const unattributed = !!evidence?.notes.length && (!original.length || changesDate)
-      && !originalNoteAttributes(entry, evidence);
-    if (!unattributed) {
-      if (revision || sourced.length === 1) established.clear();
-      for (const date of dates) established.add(date);
-    }
-    return { entry, day: entry.sourceDate ?? "", dates, revision, sourced, unattributed };
+function shortReplySpeaker(row, speaker) {
+  return namedSpeaker(speaker) && (norm(speaker) === norm(row.owner) || recipientSpeaker(row, speaker));
+}
+
+function competingPromise(row, entry, evidence, commitments) {
+  return commitments.some(other => {
+    if (other === row || !hasText(other?.owner) || !hasText(other.title)
+        || !Array.isArray(other.history)) return false;
+    const earlier = other.history.filter(claim => hasText(claim?.quote)
+      && (claim.sourceDate === null || (validDate(claim.sourceDate) && claim.sourceDate <= entry.sourceDate)));
+    const closed = earlier.some(claim => claim.id === (other.completion?.evidenceId ?? other.cancellationEvidenceId));
+    return !closed && (shortReplySpeaker(other, entry.speaker)
+      || earlier.some(claim => claim.sourceId === entry.sourceId))
+      && earlier.some(claim => !shortDateReply.test(norm(stripStop(claim.quote)))
+        && (dateClaim(claim, other.title).dates.length || sourcedDueChange(claim, other, evidence).dates.length));
   });
 }
 
-function currentDueDates(claims) {
+function competingSchedule(row, entry, evidence, history, established) {
+  const quotes = history.filter(claim => claim !== entry && claim.sourceId === entry.sourceId)
+    .map(claim => ({ quote: claim.quote, date: claim.sourceDate }));
+  quotes.push(...deadlineContext(entry, evidence));
+  return quotes.some(({ quote, date }) => {
+    const statement = norm(quote.replace(/^(?:>+\s*)+/, ""));
+    if (statement === norm(entry.quote) || noteHeaders.test(statement) || !hasScheduleDate(statement)) return false;
+    const prior = { quote: statement, sourceDate: validDate(date) ? date : entry.sourceDate };
+    const linked = history.find(claim => norm(claim.quote) === statement);
+    const sameDeadline = dateClaim(prior, row.title).dates;
+    if ((sameDeadline.length === 1 && established.has(sameDeadline[0]))
+        || (linked && sourcedDueChange(linked, row, evidence).dates.some(day => established.has(day)))) return false;
+    // A past event in one clause cannot settle a separate scheduled event in another.
+    const clauses = statement.split(/\s*;\s*|\s+(?:and|but|while|yet|even though|although|though)\s+|,\s+(?=(?:the|an?|our|we|it|they)\s)/);
+    return clauses.some((clause, index) => {
+      if (!hasScheduleDate(clause) || pastScheduleEvent(clause)) return false;
+      const previous = clauses[index - 1];
+      return !(previous && pastScheduleEvent(previous) && timeSuffix(stripStop(clause)));
+    });
+  });
+}
+
+function pastScheduleEvent(text) {
+  if (/\b(?:will|would|should|may|must|scheduled|reserved|planned|booked)\b|['’]ll\b/.test(text)) return false;
+  const eventEnd = /\b(?:(?:was|were) held|completed|finished|ended|concluded|occurred|took place) (?:on |last )?(.+)$/
+    .exec(stripStop(text));
+  const pastAction = /\b(?:we (?:met|spoke|had)|(?:sent|emailed|received|delivered) .+ (?:on|last))\b/.exec(text);
+  const past = pastAction ?? (eventEnd && timeSuffix(eventEnd[1]) ? eventEnd : null);
+  if (!past) return false;
+  const lead = text.slice(0, past.index).trim().replace(/,$/, "");
+  return !hasScheduleDate(lead) || timeSuffix(lead.replace(/^last /, ""));
+}
+
+function hasScheduleDate(text) {
+  const partialDate = new RegExp("\\b(?:" + months.map(month =>
+    month.slice(0, 3) + "(?:" + month.slice(3) + ")?").join("|") + ") \\d{1,2}\\b", "i");
+  return calendarWords(text).length || [...text.matchAll(relativeWords)].length || partialDate.test(text);
+}
+
+function dueClaims(history, row, evidence, commitments = []) {
+  const established = new Set();
+  let establishedOn;
+  const ordered = evidence?.notes.length ? noteDeadlineOrder(history, row) : history;
+  return ordered.map(entry => {
+    const original = dateClaim(entry, row.title);
+    const short = shortDateReply.test(norm(stripStop(entry.quote)));
+    const sourced = original.dates.length || original.needsWeek || short ? noDeadline : sourcedDueChange(entry, row, evidence);
+    const ambiguousShort = short && (original.dates.length || original.needsWeek)
+      && (established.size !== 1 || !validDate(entry.sourceDate) || establishedOn > entry.sourceDate
+        || !shortReplySpeaker(row, entry.speaker)
+        || competingPromise(row, entry, evidence, commitments)
+        || competingSchedule(row, entry, evidence, history, established));
+    const needsWeek = !ambiguousShort && (original.needsWeek || sourced.needsWeek);
+    const dates = ambiguousShort ? [] : original.dates.length ? original.dates : sourced.dates;
+    const revision = original.dates.length === 1 && !ambiguousShort
+      && /\b(?:instead|moved|changed|rescheduled|replaced|new deadline)\b/i.test(entry.quote);
+    const changesDate = revision || sourced.dates.length
+      || (established.size > 0 && dates.some(date => established.size !== 1 || !established.has(date)));
+    const unattributed = !!evidence?.notes.length && (!original.dates.length || changesDate || short)
+      && !originalNoteAttributes(entry, evidence);
+    if (!unattributed) {
+      if (needsWeek || revision || sourced.dates.length === 1) established.clear();
+      for (const date of dates) established.add(date);
+      if (dates.length) establishedOn = entry.sourceDate ?? "";
+    }
+    return { entry, day: entry.sourceDate ?? "", dates, revision, sourced: sourced.dates,
+      needsWeek, ambiguousShort, unattributed };
+  });
+}
+
+function currentDeadline(claims) {
   claims = claims.filter(claim => !claim.unattributed);
   const sourcedRevision = claims.some(claim => claim.sourced.length === 1);
   if (sourcedRevision) claims.sort((a, b) => a.day.localeCompare(b.day));
 
   const dates = new Set();
   let revisionDay;
+  let concern = null;
   for (const claim of claims) {
+    if (claim.needsWeek) {
+      dates.clear();
+      concern = "week";
+    } else if (claim.ambiguousShort) {
+      concern = "item";
+    }
     if (claim.revision || claim.sourced.length === 1) {
       if (!sourcedRevision || claim.day !== revisionDay) dates.clear();
       revisionDay = claim.day;
     }
+    if (claim.dates.length) concern = null;
     for (const date of claim.dates) dates.add(date);
   }
-  return dates;
+  return { dates, concern };
 }
 
 const promiseWording =
@@ -392,8 +481,11 @@ function deliveryDate(quote, sourceDate) {
 
 function timeSuffix(value) {
   if (!value) return true;
-  if (/^(?:on )?(?:\d{4}-\d{2}-\d{2}|[a-z]{3,9} \d{1,2},? \d{4})$/i.test(value)) {
-    return calendarWords(value).length === 1 && validDate(calendarWords(value)[0]);
+  const explicit = new RegExp("^(?:on )?(?:(" + days.join("|") + "),? )?"
+    + "(?:\\d{4}-\\d{2}-\\d{2}|[a-z]{3,9} \\d{1,2},? \\d{4})$", "i").exec(value);
+  if (explicit) {
+    const [date] = calendarWords(value);
+    return validDate(date) && (!explicit[1] || norm(explicit[1]) === norm(days[new Date(date + "T00:00:00Z").getUTCDay()]));
   }
   return /^(?:this morning|this afternoon|this evening)$/i.test(value)
     || new RegExp("^(?:on )?(?:" + days.join("|")
@@ -418,12 +510,13 @@ function expectedAction(row) {
   return { verb, item, past: documentedActions.get(verb) };
 }
 
-function qualifyingDelivery(row, completion, entry, clientNames) {
+function qualifyingDelivery(row, completion, entry, clientNames, history) {
+  const proof = draftReviewText(row, entry?.quote ?? "");
   if (!entry || !validDate(entry.sourceDate) || !hasText(entry.speaker)
       || norm(entry.speaker) !== norm(completion.confirmedBy)
       || !/^[^.!?;\r\n]+[.!]?$/.test(entry.quote.trim().replace(/\b([A-Za-z])\.(?=[A-Za-z]\.\s|\s\d)/g, "$1"))
-      || notProof.test(entry.quote)
-      || /\b(?:to (?:our |an? |the )?internal reviewer|for (?:review|feedback|approval))\b/i.test(entry.quote)) {
+      || notProof.test(proofText(row, entry.quote))
+      || /\b(?:to (?:our |an? |the )?internal reviewer|for (?:review|feedback|approval))\b/i.test(proof)) {
     return null;
   }
 
@@ -432,10 +525,16 @@ function qualifyingDelivery(row, completion, entry, clientNames) {
   if (!item || !past) return null;
   if (norm(row.owner) === "unassigned") return null;
   if (completion.proofType === "owner_confirmation" && norm(entry.speaker) !== norm(row.owner)) return null;
-  const quote = norm(stripStop(entry.quote));
+  const quote = norm(stripStop(proof));
   const deliveryOn = deliveryDate(quote, entry.sourceDate);
   if (!deliveryOn) return null;
-  const sender = new RegExp("^(.+?) " + past + " " + escapeRegex(item) + "(?: (.+))?$", "i").exec(quote);
+  if (target.kind === "recipient" && promisedDraft(row)) {
+    const promiseOn = firstPromiseDate(row, history);
+    if (!promiseOn || deliveryOn < promiseOn) return null;
+  }
+  const proofItem = promisedDraft(row) ? "(?:(?:the|an?) )?(?:" + itemPhrases(row).map(escapeRegex).join("|") + ")"
+    : escapeRegex(item);
+  const sender = new RegExp("^(.+?) " + past + " " + proofItem + "(?: (.+))?$", "i").exec(quote);
 
   if (target.kind === "none") {
     return completion.proofType === "owner_confirmation" && completion.recipient === null
@@ -449,6 +548,11 @@ function qualifyingDelivery(row, completion, entry, clientNames) {
     names.push("the client", "the customer");
   }
 
+  if (deliveryActions.split("|").includes(verb) && shortReplySpeaker(row, entry.speaker)
+      && !denialWords.test(entry.quote) && !hedgeWords.test(entry.quote)
+      && !sourcedWarning(row, entry.quote, true) && !failureWords.test(entry.quote)
+      && !mixedProof(entry.quote, row, names, [])
+      && directItemPositions(row, quote).some(position => sharedOrUploaded(quote, position, names))) return deliveryOn;
   if (sender && ownerActor(sender[1], row.owner, entry.speaker)) {
     const to = /^to (.+)$/.exec(sender[2] ?? "");
     if (to && recipientTail(to[1], names) && !/\bfor (?:review|feedback|approval)\b/i.test(to[1])) return deliveryOn;
@@ -456,7 +560,7 @@ function qualifyingDelivery(row, completion, entry, clientNames) {
         && whole(norm(target.name)).test(item) && timeSuffix(sender[2])) return deliveryOn;
   }
 
-  const receipt = new RegExp("^(.+?) received " + escapeRegex(item) + "(?: (.+))?$", "i").exec(quote);
+  const receipt = new RegExp("^(.+?) received " + proofItem + "(?: (.+))?$", "i").exec(quote);
   if (receipt && names.includes(receipt[1]) && timeSuffix(receipt[2])) return deliveryOn;
   return null;
 }
@@ -465,8 +569,8 @@ const denialWords = /\b(?:not|never|no longer)\b|\b[\p{L}]+n['’]t\b/iu;
 const hedgeWords = /\b(?:maybe|might|should|would|could|hope|try|probably|i think)\b/i;
 const proofWarning = /\?|['’]ll\b|\b(?:will|going to|about to|tomorrow|later|next week|drafts?|review|internal|about|regarding|another|different)\b/i;
 const failureWords = /\b(?:bounced|failed|wrong|undo|recalled)\b/i;
-const deliveryWords = /\b(?:sent|emailed|mailed|delivered|submitted|shared|forwarded|gave|handed|received|got|has|have|included|landed|went out|arrived|provided|transmitted|distributed|presented|issued)\b/i;
-const deliveryReference = /\b(?:deliver(?:ed|y)?|receiv(?:e|ed)|get|got|send|sent|email(?:ed)?|have|has|reach(?:ed)?|attach(?:ed)?|arriv(?:e|ed)|inbox|provided|shared)\b/i;
+const deliveryWords = /\b(?:sent|emailed|mailed|delivered|submitted|forwarded|gave|handed|received|included|landed|went out|arrived|provided|transmitted|distributed|presented|issued)\b/i;
+const deliveryReference = /\b(?:deliver(?:ed|y)?|receiv(?:e|ed)|get|got|send|sent|email(?:ed)?|have|has|reach(?:ed)?|attach(?:ed)?|arriv(?:e|ed)|inbox|provided|shared|uploaded)\b/i;
 const agreementWords = /\b(?:agree|agreed|works|instead|move|moved|change|changed|confirmed)\b/i;
 const cancelWords = /\b(?:cancel|cancelled|drop|no longer need|called off|never mind)\b/i;
 const unnamedSpeaker = /^(?:the )?(?:unassigned|unknown|unnamed|anonymous|speaker \d+|someone|somebody|a person|a representative|team|client|customer|vendor|recipient|owner)(?:\b|$)/i;
@@ -476,7 +580,7 @@ function sourcedSentences(text) {
   return text.split(/(?<=[.!?])\s+|\r?\n/).map(sentence => sentence.trim()).filter(Boolean);
 }
 
-const noteHeaders = /^(Source ID|Label|Date|Speaker|From|To|Cc|Bcc|Subject|Sent|Message-ID|Reply-To):[ \t]*(.*)$/i;
+const noteHeaders = /^(Source ID|Label|Date|Speaker|From|To|Cc|Bcc|Subject|Sent|Message-ID|Reply-To|In-Reply-To|References|Thread|Thread ID):[ \t]*(.*)$/i;
 const speakerLine = /^([\p{L}][\p{L}\p{M}\p{N}.'’-]*(?: +[\p{L}\p{M}\p{N}.'’-]+)*):[ \t]*(\S.*)$/u;
 
 function noteSpeaker(value) {
@@ -530,7 +634,12 @@ function originalNote(text) {
   const ids = headers.get("source id") ?? [];
   const dates = headers.get("date") ?? [];
   const ambiguous = new Set(ids).size > 1 || new Set(dates).size > 1;
-  return { id: ids[0], date: dates[0], occurrences, ambiguous };
+  const threadLinks = ["message-id", "in-reply-to", "references"].flatMap(field =>
+    (headers.get(field) ?? []).flatMap(value => value.match(/<[^<>]+>/g) ?? []));
+  for (const field of ["thread", "thread id"]) {
+    threadLinks.push(...(headers.get(field) ?? []).filter(Boolean).map(value => "thread:" + norm(value)));
+  }
+  return { id: ids[0], date: dates[0], occurrences, ambiguous, threadLinks };
 }
 
 function evidenceOccurrences(origin) {
@@ -562,6 +671,24 @@ function sourcedQuote(entry, evidence) {
   return [...original, ...(sourceContext ? [sourceContext] : [])];
 }
 
+function deadlineContext(entry, evidence) {
+  if (!evidence) return [];
+  const notes = evidence.deadlineNotes;
+  const related = new Set(notes.filter(note => noteQuoteOccurrences(entry, note).length));
+  const links = new Set([...related].flatMap(note => note.threadLinks));
+  for (let changed = true; changed && links.size;) {
+    changed = false;
+    for (const note of notes) {
+      if (related.has(note) || (validDate(note.date) && note.date > entry.sourceDate)
+          || !note.threadLinks.some(link => links.has(link))) continue;
+      related.add(note);
+      for (const link of note.threadLinks) links.add(link);
+      changed = true;
+    }
+  }
+  return [...related].flatMap(note => note.occurrences.map(({ quote }) => ({ quote, date: note.date })));
+}
+
 const attributionQuestion = "The original note must identify the speaker of this exact quote. Who said it and when?";
 
 function namedSpeaker(value) {
@@ -587,7 +714,7 @@ function eligibleDeliverySpeaker(row, completion, entry, history, clientNames, e
     earlier.id !== entry.id && validDate(earlier.sourceDate) && earlier.sourceDate <= entry.sourceDate
     && namedSpeaker(earlier.speaker) && norm(earlier.speaker) === speaker
     && originalNoteAttributes(earlier, evidence)
-    && sourcedQuote(earlier, evidence).length && qualifyingDelivery(row, completion, earlier, clientNames));
+    && sourcedQuote(earlier, evidence).length && qualifyingDelivery(row, completion, earlier, clientNames, history));
 }
 
 function firstPromiseDate(row, history) {
@@ -601,7 +728,9 @@ function firstPromiseDate(row, history) {
       const { verb } = expectedAction(row);
       const matchingAction = promise && hasText(entry.speaker) && ownerActor(promise[1], row.owner, entry.speaker)
         && verb && promise[2].startsWith(verb + " ") && promisedItem(row, promise[2]);
-      if (!pieces[index + 1]?.includes("?") && (matchesPromise(clause, entry, row) || matchingAction)) {
+      const matches = promisedDraft(row) ? matchesDraftPromise(clause, entry, row)
+        : matchesPromise(clause, entry, row) || matchingAction;
+      if (!pieces[index + 1]?.includes("?") && matches) {
         dates.push(entry.sourceDate);
         break;
       }
@@ -610,14 +739,53 @@ function firstPromiseDate(row, history) {
   return dates.sort()[0];
 }
 
+function matchesDraftPromise(clause, entry, row) {
+  const body = agreementBody({ ...entry, quote: clause }, row);
+  const { verb } = expectedAction(row);
+  if (!body?.startsWith(verb + " ")) return false;
+  const object = norm(draftReviewText(row, body.slice(verb.length + 1))).replace(/^(?:the|an?) /, "");
+  const target = row.intendedRecipient;
+  const names = hasText(target?.name) ? [norm(target.name)] : [];
+  if (target?.party === "client") names.push("the client", "the customer");
+  const timing = value => timeSuffix(value.replace(/^(?:on|by) /, "")) || /^(?:by )?tomorrow$/.test(value);
+  return itemPhrases(row).some(item => {
+    if (object === item) return true;
+    if (!object.startsWith(item + " ")) return false;
+    const rest = object.slice(item.length + 1);
+    return timing(rest) || (rest.startsWith("to ") && names.some(name =>
+      rest === "to " + name || (rest.startsWith("to " + name + " ") && timing(rest.slice(name.length + 4)))));
+  });
+}
+
 function itemName(row) {
   return expectedAction(row).item.replace(/^(?:the|an?) /, "");
 }
 
-function sourcedWarning(row, text) {
-  const name = itemName(row);
-  const withoutItem = name ? norm(text).replace(whole(name), "") : norm(text);
-  return proofWarning.test(text) || /\bplans? to\b/.test(withoutItem);
+const draftModifier = "(?:(?:first|second|initial|rough|working|revised|updated|final|preliminary) )?";
+const leadingDraft = new RegExp("^(" + draftModifier + "drafts?)(?: (?:of )?(?:the |an? )?(.+))?$");
+const trailingDraft = new RegExp("^(.+?) (" + draftModifier + "drafts?)$");
+
+function promisedDraft(row) {
+  return leadingDraft.test(itemName(row)) || trailingDraft.test(itemName(row));
+}
+
+function draftReviewText(row, text) {
+  return promisedDraft(row) ? text.replace(/\s+for review\b/gi, "") : text;
+}
+
+function proofText(row, text) {
+  if (!promisedDraft(row)) return text;
+  text = draftReviewText(row, text);
+  for (const phrase of itemPhrases(row)) {
+    text = text.replace(whole(phrase), phrase.replace(/\bdrafts?\b/g, ""));
+  }
+  return text;
+}
+
+function sourcedWarning(row, text, delivery = false) {
+  const names = delivery && promisedDraft(row) ? itemPhrases(row) : [itemName(row)];
+  const withoutItem = names.reduce((phrase, name) => name ? phrase.replace(whole(name), "") : phrase, norm(text));
+  return proofWarning.test(delivery ? proofText(row, text) : text) || /\bplans? to\b/.test(withoutItem);
 }
 
 function itemPhrases(row) {
@@ -625,8 +793,15 @@ function itemPhrases(row) {
   if (!item) return [];
   const words = item.split(" ");
   // Permit the common qualifier in a compound item such as "Acme final budget".
-  return [item, ...words.slice(1).map((_word, index) =>
+  const phrases = [item, ...words.slice(1).map((_word, index) =>
     [...words.slice(0, index + 1), "final", ...words.slice(index + 1)].join(" "))];
+  const leading = leadingDraft.exec(item);
+  const trailing = trailingDraft.exec(item);
+  const subject = leading?.[2] ?? trailing?.[1];
+  const draft = leading?.[1] ?? trailing?.[2];
+  if (subject) phrases.push(draft + " " + subject, draft + " of " + subject,
+    draft + " of the " + subject, subject + " " + draft);
+  return [...new Set(phrases)];
 }
 
 function promisedItem(row, text) {
@@ -706,11 +881,55 @@ function mixedProof(text, row, names, commitments) {
   });
 }
 
-function deliveryOrReceipt(text, names) {
-  if (deliveryWords.test(text.replace(/\b(?:has|have)\b/gi, ""))) return true;
-  const quote = norm(text);
-  return names.some(name => new RegExp("^" + escapeRegex(name)
-    + "(?:['’]s (?:inbox|email address))? (?:has|have)\\b", "i").test(quote));
+function deliveryDestination(destination, names) {
+  return recipientTail(destination, names) || names.some(name => {
+    const possible = new RegExp("^" + escapeRegex(name)
+      + "['’]s (?:portal|folder|drive|inbox|email address)(?: (.+))?$").exec(destination);
+    return possible && timeSuffix(possible[1]);
+  });
+}
+
+const deliveryArticle = "(?:(?:the|an?|our|your|my) )?(?:final )?";
+const shareOrUpload = new RegExp("^.+ (shared|uploaded) " + deliveryArticle + "$");
+const transferOver = new RegExp("^.+ got " + deliveryArticle + "$");
+const itemSubject = new RegExp("^" + deliveryArticle + "$");
+
+function sharedOrUploaded(quote, position, names) {
+  const prefix = quote.slice(0, position.index);
+  const suffix = quote.slice(position.index + position[0].length).trimStart();
+  const passive = itemSubject.test(prefix)
+    && /^(?:was|were|(?:has|have|had) been) (shared|uploaded) (.+)$/.exec(suffix);
+  const verb = passive?.[1] ?? shareOrUpload.exec(prefix)?.[1];
+  const destination = verb === "shared" ? /^(?:to|with) (.+)$/ : /^(?:to|into|on) (.+)$/;
+  const namedDestination = verb && destination.exec(passive?.[2] ?? suffix);
+  return !!namedDestination && deliveryDestination(namedDestination[1], names);
+}
+
+const deliveryAuxiliary = new RegExp("^(?:(?:already|just) )?(?:been )?(?:"
+  + deliveryWords.source + "|(?:shared|uploaded)\\b)");
+
+function deliveryOrReceipt(row, text, names) {
+  const quote = norm(stripStop(draftReviewText(row, text)));
+  const possession = /^(.+?) (has|have|got) (.+)$/.exec(quote);
+  const recipients = names.map(name => escapeRegex(name) + "(?:['’]s (?:inbox|email address))?");
+  const recipientSubject = possession && recipients.some(recipient => new RegExp("^" + recipient + "$").test(possession[1]));
+  const ordinaryDelivery = quote.search(deliveryWords);
+  const auxiliary = possession && possession[2] !== "got" && deliveryAuxiliary.test(possession[3]);
+  const permitsOrdinaryProof = !possession || (auxiliary && !recipientSubject);
+  if (ordinaryDelivery >= 0 && (permitsOrdinaryProof || ordinaryDelivery < possession[1].length)) return true;
+  return directItemPositions(row, quote).some(position => {
+    if (permitsOrdinaryProof && sharedOrUploaded(quote, position, names)) return true;
+    const prefix = quote.slice(0, position.index);
+    const suffix = quote.slice(position.index + position[0].length).trimStart();
+    if (transferOver.test(prefix) && suffix.startsWith("over to ")) {
+      return recipientTail(suffix.slice("over to ".length), names);
+    }
+    return recipients.some(recipient => {
+      const receipt = new RegExp("^" + recipient
+        + " (?:(?:has|have) (?:(?:already|just) )?(?:received )?|got (?:already )?)" + deliveryArticle + "$");
+      return receipt.test(prefix) && (timeSuffix(suffix) || /^from [^.!?;]+$/.test(suffix));
+    });
+  });
 }
 
 function sourceBackedDelivery(row, completion, entry, history, clientNames, evidence, commitments) {
@@ -720,8 +939,8 @@ function sourceBackedDelivery(row, completion, entry, history, clientNames, evid
       || !sourcedQuote(entry, evidence).length
       || !eligibleDeliverySpeaker(row, completion, entry, history, clientNames, evidence)
       || !directItemPositions(row, norm(entry.quote)).length || !hasAgreedRecipient(entry.quote, names)
-      || !deliveryOrReceipt(entry.quote, names)
-      || denialWords.test(entry.quote) || hedgeWords.test(entry.quote) || sourcedWarning(row, entry.quote)
+      || !deliveryOrReceipt(row, entry.quote, names)
+      || denialWords.test(entry.quote) || hedgeWords.test(entry.quote) || sourcedWarning(row, entry.quote, true)
       || failureWords.test(entry.quote) || mixedProof(entry.quote, row, names, commitments)) return null;
   const deliveredOn = deliveryDate(entry.quote, entry.sourceDate);
   return deliveredOn && deliveredOn >= promiseOn ? deliveredOn : null;
@@ -775,12 +994,12 @@ function sourcedDueChange(entry, row, evidence) {
       || (norm(entry.speaker) !== norm(row.owner) && !recipientSpeaker(row, entry.speaker))
       || !sourcedQuote(entry, evidence).length || !directItemPositions(row, norm(entry.quote), true).length
       || !agreementWords.test(entry.quote) || denialWords.test(entry.quote) || hedgeWords.test(entry.quote)
-      || sourcedWarning(row, entry.quote) || /\b(?:today|tentative|proposed|offer|request)\b/i.test(entry.quote)) return [];
+      || sourcedWarning(row, entry.quote) || /\b(?:today|tentative|proposed|offer|request)\b/i.test(entry.quote)) return noDeadline;
   const receipt = /\b(?:confirm(?:ed)? receipt|receiv(?:e|ed)|sent|emailed)\b/i;
   const deadline = /\b(?:due|deadline|date|schedule|move|moved|change|changed|instead)\b/i;
-  if (receipt.test(entry.quote) && !deadline.test(entry.quote)) return [];
+  if (receipt.test(entry.quote) && !deadline.test(entry.quote)) return noDeadline;
   const replacement = /\bfrom\s+.+?\s+to\s+(.+)$/i.exec(entry.quote);
-  return datedWords(replacement?.[1] ?? entry.quote, entry.sourceDate);
+  return deadlineDates(replacement?.[1] ?? entry.quote, entry.sourceDate);
 }
 
 function conditionProof(condition, entry, row, deliveryOn) {
@@ -945,18 +1164,34 @@ function checkHistory(row, sources, add) {
   return history;
 }
 
-function checkDue(row, history, original, evidence, add) {
-  const claims = dueClaims([...history.values()], row, evidence);
+function checkDue(row, history, original, evidence, commitments, add) {
+  const claims = dueClaims([...history.values()], row, evidence, commitments);
+  const { dates: candidates, concern } = currentDeadline(claims);
+  const questions = Array.isArray(row.questions) ? row.questions : [];
+  if (concern === "week" && !questions.some(question => /\bweek\b/i.test(question))) {
+    add("questions", weekQuestion);
+  }
+  if (concern === "item" && !questions.some(question =>
+    /\b(?:which|what|does|should|is)\b.*\b(?:item|promise|deadline|call|meeting|date|move|apply)\b/i.test(question))) {
+    add("questions", shortReplyQuestion);
+  }
   if (row.due === null) {
     if (row.dueEvidenceId !== null) add("dueEvidenceId", "A blank due date uses a null evidence ID.");
+    if (concern === "item" && candidates.size === 1) {
+      add("due", shortReplyQuestion);
+    }
     const reopened = original?.status === "Completed" && row.status === "Open" && row.completion === null;
-    if (row.status !== "Unresolved" && !reopened && currentDueDates(claims).size > 1) {
+    if (row.status !== "Unresolved" && !reopened && candidates.size > 1) {
       add("status", "Conflicting due dates need an Unresolved row.");
     }
     return;
   }
   if (!validDate(row.due)) {
     add("due", "Expected a real YYYY-MM-DD date or null.");
+    return;
+  }
+  if (concern === "week") {
+    add("due", "Leave the due date blank. " + weekQuestion);
     return;
   }
   if (row.dueEvidenceId === null && original?.due === row.due) {
@@ -968,10 +1203,13 @@ function checkDue(row, history, original, evidence, add) {
     add("dueEvidenceId", attributionQuestion + " Keep the previously established deadline.");
     return;
   }
+  if (cited?.ambiguousShort) {
+    add("dueEvidenceId", shortReplyQuestion);
+    return;
+  }
   if (!cited || cited.dates.length !== 1 || cited.dates[0] !== row.due) {
     add("dueEvidenceId", "The linked quote does not support this calendar deadline.");
   }
-  const candidates = currentDueDates(claims);
   if (candidates.size > 1) add("due", "Conflicting dates need a blank due date and an Unresolved row.");
   if (candidates.size === 1 && !candidates.has(row.due)) add("due", "The current date differs from the agreed change.");
 }
@@ -1045,7 +1283,7 @@ function checkCompletion(row, history, canCheckRecipient, clientNames, evidence,
   const sourcedDelivery = evidence && target.kind === "recipient" && deliveryActions.split("|").includes(expectedAction(row).verb);
   const deliveryOn = sourcedDelivery
     ? sourceBackedDelivery(row, record, entry, history, clientNames, evidence, commitments)
-    : qualifyingDelivery(row, record, entry, clientNames);
+    : qualifyingDelivery(row, record, entry, clientNames, history);
   if (!deliveryOn) add("completion.evidenceId", "The quote does not confirm the exact delivery or action."
     + (sourcedDelivery ? " Keep the promise Open and ask for dated, attributed proof." : ""));
   if (deliveryOn && row.status === "Completed") {
@@ -1068,6 +1306,38 @@ function cancellationRefersToItem(row, quote) {
     && !(/\bdrop\b/.test(clause) && /\b(?:at|off|by|in|into|on|to)\b/.test(clause)));
 }
 
+function cancellationDecision(quote) {
+  return norm(stripStop(quote)).split(/,? because (?=\S)/, 1)[0];
+}
+
+function postponesTask(row, quote) {
+  const reason = /,? because (.+)$/.exec(norm(quote))?.[1] ?? "";
+  const { verb, item } = expectedAction(row);
+  const object = "(?:it|this(?: task)?|the task|(?:the |an? )?" + escapeRegex(itemName(row)) + ")";
+  const defers = new RegExp("\\b(?:(?:postpon(?:e|ing)|reschedul(?:e|ing)|defer(?:ring)?) " + object
+    + "|put(?:ting)? " + object + " off)\\b");
+  if (defers.test(reason)) return true;
+  const resumes = new RegExp("\\b(?:i|we)(?:['’]ll| will) (?:do " + object + "|"
+    + escapeRegex(verb) + " (?:it|" + escapeRegex(item) + "))\\b");
+  return resumes.test(reason) && (hasScheduleDate(reason) || /\b(?:later|next (?:week|month|year))\b/.test(reason));
+}
+
+function ownerDropsTask(row, quote) {
+  const subject = "(?:(?:i|we|" + escapeRegex(norm(row.owner)) + ") (?:(?:have|has|am|are|is|hereby) )?|"
+    + "(?:i['’]m|we['’]re|let['’]s) )?";
+  const drop = new RegExp("^" + subject + "(?:(cancelled|canceled|cancelling|canceling|cancel|dropped|dropping|drop"
+    + "|called off|never mind|no longer need)|(?:will not|won['’]t)) (.+)$");
+  const match = drop.exec(cancellationDecision(quote));
+  if (!match) return false;
+  const [, decision, object] = match;
+  const { verb } = expectedAction(row);
+  const action = object.replace(/^to /, "");
+  if ((!decision || object.startsWith("to ")) &&
+      ((decision && decision !== "no longer need") || !action.startsWith(verb + " "))) return false;
+  const item = !decision || object.startsWith("to ") ? action.slice(verb.length + 1) : object;
+  return itemPhrases(row).includes(item.replace(/^(?:the|an?|our|my) /, ""));
+}
+
 function checkCancellation(row, history, evidence, add) {
   if (row.status !== "Cancelled") return;
   if (row.completion !== null) add("completion", "A cancelled promise has no delivery completion.");
@@ -1077,14 +1347,25 @@ function checkCancellation(row, history, evidence, add) {
     return;
   }
   const promiseOn = firstPromiseDate(row, history);
-  const phrase = entry?.quote.replace(/\b(?:no longer need|never mind)\b/gi, "");
-  if (!entry || !evidence || !validDate(entry.sourceDate) || (promiseOn && entry.sourceDate < promiseOn)
-      || !recipientSpeaker(row, entry.speaker) || norm(entry.speaker) === norm(row.owner)
-      || !sourcedQuote(entry, evidence).length || !cancellationRefersToItem(row, entry.quote)
-      || hedgeWords.test(phrase) || denialWords.test(phrase) || proofWarning.test(phrase)
+  const internal = row.intendedRecipient?.kind === "none";
+  const statement = entry && internal ? cancellationDecision(entry.quote) : entry?.quote ?? "";
+  const phrase = statement.replace(/\b(?:no longer need|never mind)\b/gi, "");
+  const internalPhrase = phrase.replace(/\b(?:will not|won['’]t)\b/gi, "");
+  const warning = internal ? internalPhrase.replace(whole(itemName(row)), "") : phrase;
+  const eligibleSpeaker = namedSpeaker(entry?.speaker) && (internal
+    ? norm(entry.speaker) === norm(row.owner) && !needRecipient.test(row.title)
+    : recipientSpeaker(row, entry.speaker) && norm(entry.speaker) !== norm(row.owner));
+  if (!entry || !validDate(entry.sourceDate) || (promiseOn && entry.sourceDate < promiseOn)
+      || !eligibleSpeaker || (!internal && !evidence) || (evidence && !sourcedQuote(entry, evidence).length)
+      || !(internal ? !entry.quote.includes("?") && ownerDropsTask(row, entry.quote)
+        : cancellationRefersToItem(row, entry.quote))
+      || hedgeWords.test(entry.quote) || denialWords.test(internal ? internalPhrase : phrase) || proofWarning.test(warning)
       || /\b(?:and|or|if|unless|pending)\b/.test(norm(phrase))
-      || /\bno longer need to\b/i.test(entry.quote)) {
-    add("cancellationEvidenceId", "Link a dated cancellation quote for this item from a named person on the recipient's side. Otherwise keep the promise Open and ask the recipient.");
+      || (internal ? /\b(?:may|perhaps|plan to|think|suggest)\b/i.test(entry.quote) || postponesTask(row, entry.quote)
+        : /\bno longer need to\b/i.test(entry.quote))) {
+    add("cancellationEvidenceId", internal
+      ? "Link the owner's dated statement that clearly drops this action. Otherwise keep the promise Open."
+      : "Link a dated cancellation quote for this item from a named person on the recipient's side. Otherwise keep the promise Open and ask the recipient.");
   }
 }
 
@@ -1155,7 +1436,13 @@ function checkList(list, sources, notes = []) {
   }
   const findings = [];
   const snapshots = legacySnapshots(list, findings);
-  const evidence = sources || notes.length ? { sources, notes: notes.map(originalNote) } : null;
+  const originalNotes = notes.map(originalNote);
+  const sourceNotes = [...(sources?.values() ?? [])].map(source => ({
+    ...originalNote(source.text), id: source.id, date: source.date,
+  }));
+  const evidence = sources || notes.length
+    ? { sources, notes: originalNotes, deadlineNotes: [...originalNotes, ...sourceNotes] }
+    : null;
   const origins = new Set();
   const ids = new Set();
   const clientNames = new Set(list.commitments.flatMap(row =>
@@ -1184,7 +1471,7 @@ function checkList(list, sources, notes = []) {
     const history = checkHistory(row, sources, add);
     const canCheckRecipient = checkRecipient(row, history, add);
     if (hasText(row.title) && hasText(row.owner)) {
-      checkDue(row, history, original, evidence, add);
+      checkDue(row, history, original, evidence, list.commitments, add);
       const deliveryOn = checkCompletion(row, history, canCheckRecipient, clientNames, evidence, list.commitments, add);
       checkCancellation(row, history, evidence, add);
       checkConditions(row, history, deliveryOn, add);
@@ -1265,12 +1552,12 @@ function legacyTarget(row, history) {
 function importedRow(original, sha256, index) {
   const id = importedId(sha256, index);
   const history = original.history.map((entry, position) => legacyHistory(entry, id, position));
-  const dates = currentDueDates(dueClaims(history, { title: original.title }));
-  const dueEvidence = dates.size === 1 && dates.has(original.due) ? history.reduce((latest, entry) => {
-    const candidates = dateClaim(entry, original.title);
-    return candidates.length === 1 && candidates[0] === original.due ? entry : latest;
-  }, null) : null;
   const intendedRecipient = legacyTarget(original, history);
+  const claims = dueClaims(history, { ...original, intendedRecipient });
+  const { dates, concern } = currentDeadline(claims);
+  const dueEvidence = dates.size === 1 && dates.has(original.due)
+    ? claims.findLast(claim => claim.dates.length === 1 && claim.dates[0] === original.due)?.entry
+    : null;
   const conditions = history.flatMap(entry =>
     promiseConditions(entry, { ...original, intendedRecipient }).map(text =>
       ({ text, evidenceId: entry.id, metEvidenceId: null })));
@@ -1282,7 +1569,7 @@ function importedRow(original, sha256, index) {
     party: null,
     madeBy: { kind: "unknown", name: null },
     intendedRecipient,
-    due: original.due,
+    due: concern === "week" ? null : original.due,
     dueEvidenceId: dueEvidence?.id ?? null,
     status: original.status,
     conditions,
@@ -1297,6 +1584,8 @@ function importedRow(original, sha256, index) {
     row.status = "Open";
     row.questions.push("What reached the agreed recipient, on what date, and who confirmed it? Supply the exact quote.");
   }
+  if (concern === "week") row.questions.push(weekQuestion);
+  if (concern === "item") row.questions.push(shortReplyQuestion);
   if (dates.size > 1) {
     row.questions.push("Which date was agreed? The original Desk notes disagree.");
     if (row.due === null && original.status !== "Completed") row.status = "Unresolved";
@@ -1312,7 +1601,7 @@ function retainLegacyClosure(row) {
     if (!hasText(entry.speaker)) continue;
     const completion = { confirmedBy: entry.speaker, evidenceId: entry.id,
       proofType: "delivery", recipient: row.intendedRecipient.name };
-    const deliveryOn = qualifyingDelivery(row, completion, entry, clientNames);
+    const deliveryOn = qualifyingDelivery(row, completion, entry, clientNames, history);
     if (!deliveryOn || laterRetraction(row, history, entry, clientNames)) continue;
     const proofs = row.conditions.map(condition =>
       row.history.find(proof => conditionProof(condition, proof, row, deliveryOn)));
@@ -1405,6 +1694,11 @@ function readNote(filename) {
 }
 
 function main(args) {
+  if (Number(process.versions.node.split(".")[0]) < 22) {
+    process.stderr.write(`Commitment Ledger needs Node 22 or newer. You have ${process.version}.\n`);
+    return 2;
+  }
+
   const [first, second, third, fourth] = args;
   try {
     if (first === "--import-desk" && validPath(second)
