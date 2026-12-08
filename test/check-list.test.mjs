@@ -1557,3 +1557,340 @@ test('a short reply needs an existing date and cannot choose between two promise
   second.dueEvidenceId = second.history[0].id;
   verify(t, two, 1, /which item/i);
 });
+
+function runAllEvidenceModes(t, ledger, unlabeled) {
+  const dir = workspace(t);
+  dir.put('list.json', ledger);
+  const history = ledger.commitments.flatMap(commitment => commitment.history);
+  const sources = history.map(entry => ({
+    id: entry.sourceId, date: entry.sourceDate, speaker: entry.speaker, text: entry.quote,
+  }));
+  dir.put('sources.json', { sources });
+  const noteFiles = history.map((entry, index) => {
+    const filename = 'note-' + index + '.txt';
+    const headers = ['Source ID: ' + entry.sourceId];
+    if (entry.sourceDate) headers.push('Date: ' + entry.sourceDate);
+    if (entry.speaker && entry !== unlabeled) headers.push('Speaker: ' + entry.speaker);
+    dir.put(filename, headers.join('\n') + '\n\n' + entry.quote);
+    return filename;
+  });
+
+  const manifest = ['--sources', 'sources.json'];
+  const notes = ['--notes', ...noteFiles];
+  return [[], manifest, notes, [...manifest, ...notes]].map(args => dir.run('list.json', ...args));
+}
+
+const directDelivery = 'Dana sent the rollout plan to Acme.';
+
+for (const [name, quote, expected, options = {}] of [
+  ['a receipt sent while reading the plan', 'Dana sent a receipt to Acme while reading the rollout plan.', [1, 1, 1, 1]],
+  ['an invoice received while reading the plan', 'Acme received an invoice while reading the rollout plan.', [1, 1, 1, 1]],
+  ['a plan included in personal notes', 'Dana included the rollout plan in her notes on Acme.', [1, 1, 1, 1]],
+  ['direct delivery to the agreed recipient', directDelivery, [0, 0, 0, 0]],
+  ['email contact about the plan', 'Dana emailed Acme about the rollout plan.', [1, 1, 1, 1]],
+  ['delivery dated before the promise', directDelivery, [1, 1, 1, 1], { date: '2026-11-15' }],
+  ['delivery reported by an unrelated speaker', directDelivery, [1, 1, 1, 1], { speaker: 'Pat Vale' }],
+  ['delivery reported by a recipient-side speaker', directDelivery, [0, 0, 0, 0], { speaker: 'Alex at Acme' }],
+  ['unlabeled owner confirmation', 'Dana updated the internal checklist.', [0, 0, 1, 1],
+    { internal: true, omitSpeaker: true }],
+  ['labeled owner confirmation', 'Dana updated the internal checklist.', [0, 0, 0, 0], { internal: true }],
+  ['a recipient mentioned only in a separate clause', 'Dana sent the rollout plan while Acme watched.', [1, 1, 1, 1]],
+  ['the plan included in an unsent email', "Dana's unsent email to Acme included the rollout plan.", [1, 1, 1, 1]],
+  ['an imagined delivery', 'Dana imagined she sent the rollout plan to Acme.', [1, 1, 1, 1]],
+  ['an almost completed delivery', 'Dana almost sent the rollout plan to Acme.', [1, 1, 1, 1]],
+  ['forwarding the promised item to the recipient', 'Dana forwarded Acme the rollout plan.', [1, 0, 0, 0]],
+  ['sending the promised item with an explicit channel', 'Dana sent the rollout plan to Acme in an email.', [1, 0, 0, 0]],
+  ['a confirmer supported only by a later same-day entry', directDelivery, [1, 1, 1, 1],
+    { speaker: 'Pat Vale', sameDay: 'after' }],
+  ['a confirmer supported by an earlier same-day entry', directDelivery, [0, 0, 0, 0],
+    { speaker: 'Pat Vale', sameDay: 'before' }],
+]) {
+  test('four-mode proof: ' + name, t => {
+    const ledger = fallbackLedger(quote, options.date, options.speaker);
+    const row = ledger.commitments[0];
+    const proof = row.history.at(-1);
+    if (options.sameDay) {
+      const index = options.sameDay === 'before' ? row.history.length - 1 : row.history.length;
+      row.history.splice(index, 0, evidence('same-day-proof', quote, proof.sourceDate, proof.speaker));
+    }
+    if (options.internal) {
+      row.title = 'Update the internal checklist';
+      row.due = null;
+      row.dueEvidenceId = null;
+      row.intendedRecipient = { kind: 'none', name: null, party: null, basis: null };
+      row.history = [evidence('checklist-promise', "I'll update the internal checklist.", '2026-11-16'), proof];
+      row.completion.proofType = 'owner_confirmation';
+      row.completion.recipient = null;
+    }
+
+    const results = runAllEvidenceModes(t, ledger, options.omitSpeaker ? proof : undefined);
+    assert.deepEqual(results.map(result => result.status), expected,
+      'Exit codes in order: list only, sources, notes, both.\n'
+      + results.map(result => result.stderr.trim() || '(no errors)').join('\n'));
+    results.forEach((result, index) => {
+      if (expected[index] === 1) assert.match(result.stderr, /acme-rollout-plan.*completion\.evidenceId/i);
+      if (options.omitSpeaker && expected[index] === 1) assert.match(result.stderr, /Who said it and when\?/);
+    });
+  });
+}
+
+const movedRolloutDeadline = 'The rollout plan moved to November 27, 2026.';
+
+for (const [name, ledger, expected, diagnostic] of [
+  ['1. an unrelated speaker cannot move an established deadline',
+    changedDue(movedRolloutDeadline, '2026-11-21', 'Morgan at Beta', '2026-11-27'), 1, /dueEvidenceId/],
+  ['2. a named recipient-side speaker can move an established deadline',
+    changedDue(movedRolloutDeadline, '2026-11-21', 'Alex at Acme', '2026-11-27'), 0],
+  ['3. the owner can move an established deadline',
+    changedDue(movedRolloutDeadline, '2026-11-21', 'Dana', '2026-11-27'), 0],
+  ['4. an established deadline cannot silently disappear', (() => {
+    const ledger = structuredClone(sample);
+    const row = ledger.commitments[0];
+    row.due = null;
+    row.dueEvidenceId = null;
+    return ledger;
+  })(), 1, /acme-rollout-plan due:/],
+  ...['Unresolved', 'Open'].map(status => {
+    const ledger = weekdayDeadline('2026-11-20', "I'll send the rollout plan Friday.");
+    ledger.commitments[0].status = status;
+    return ['5. a same-weekday deadline with a week question marked ' + status,
+      ledger, status === 'Open' ? 0 : 1, /acme-rollout-plan status:/];
+  }),
+  ['6. tomorrow in a dated promise establishes the next calendar day',
+    weekdayDeadline('2026-11-16', "I'll send the rollout plan tomorrow.", '2026-11-17'), 0],
+  ['7. a real conflict needs a question even when both quotes are kept', (() => {
+    const ledger = weekdayDeadline('2026-11-24', 'The rollout plan is due November 26, 2026.');
+    const row = ledger.commitments[0];
+    row.history.push(evidence('conflicting-date', 'The rollout plan is due November 27, 2026.'));
+    row.status = 'Unresolved';
+    row.questions = [];
+    return ledger;
+  })(), 1, /acme-rollout-plan questions:/],
+]) {
+  test('four-mode deadline: ' + name, t => {
+    const results = runAllEvidenceModes(t, ledger);
+    const actual = results.map(result => result.status);
+    assert.deepEqual(actual, Array(4).fill(expected),
+      'Exit codes in order: list only, sources, notes, both.\n'
+      + results.map(result => result.stderr.trim() || '(no errors)').join('\n'));
+    if (expected === 1) {
+      for (const result of results) assert.match(result.stderr, diagnostic);
+    }
+  });
+}
+
+test('four-mode deadline: a prepended unrelated date cannot displace the agreed deadline', t => {
+  for (const date of ['2026-11-21', '2026-11-15', '2026-11-16']) {
+    const ledger = structuredClone(sample);
+    const row = ledger.commitments[0];
+    const entry = evidence('prepended-deadline', 'The rollout plan is due November 27, 2026.',
+      date, 'Morgan at Beta');
+    if (date === '2026-11-16') row.history[0].quote = 'The rollout plan is due November 20, 2026.';
+    row.history.unshift(entry);
+    for (const result of runAllEvidenceModes(t, ledger)) {
+      assert.equal(result.status, 0, result.stderr);
+    }
+
+    row.due = '2026-11-27';
+    row.dueEvidenceId = entry.id;
+    for (const result of runAllEvidenceModes(t, ledger)) {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /acme-rollout-plan dueEvidenceId:/);
+    }
+  }
+});
+
+test('four-mode deadline: an unrelated same-weekday claim cannot erase the agreed deadline', t => {
+  const ledger = openWith(evidence('unrelated-weekday', 'The rollout plan is due Saturday.',
+    '2026-11-21', 'Morgan at Beta'));
+  const row = ledger.commitments[0];
+  for (const result of runAllEvidenceModes(t, ledger)) {
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  row.due = null;
+  row.dueEvidenceId = null;
+  row.questions = ['Which week was meant by Saturday?'];
+  for (const result of runAllEvidenceModes(t, ledger)) {
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /acme-rollout-plan due:/);
+  }
+});
+
+test('a Desk import preserves a saved blank date with an inherited date quote', t => {
+  const dir = workspace(t);
+  const history = [{
+    label: 'Monday, Nov 16, 2026 · Dana',
+    quote: "I'll send the rollout plan Friday.",
+    effect: 'Commitment recorded.',
+  }];
+  dir.put('desk.json', deskExport({ due: null, history }));
+  const imported = dir.run('--import-desk', 'desk.json');
+  assert.equal(imported.status, 0, imported.stderr);
+  const ledger = JSON.parse(imported.stdout);
+  const row = ledger.commitments[0];
+  assert.equal(row.due, null);
+  assert.equal(row.dueEvidenceId, null);
+  dir.put('list.json', ledger);
+  const inherited = dir.run('list.json');
+  assert.equal(inherited.status, 0, inherited.stderr);
+
+  row.history.push(evidence('agreed-new-desk-date', 'The rollout plan moved to November 27, 2026.'));
+  dir.put('list.json', ledger);
+  const changed = dir.run('list.json');
+  assert.equal(changed.status, 1, changed.stderr);
+  assert.match(changed.stderr, /due:.*keep the established deadline/i);
+});
+
+test('a same-weekday Desk import keeps the active row Open and retains the saved status', t => {
+  const dir = workspace(t);
+  const original = JSON.stringify(deskExport({ due: null, status: 'Unresolved', history: [{
+    label: 'Friday, Nov 20, 2026 · Dana',
+    quote: "I'll send the rollout plan Friday.",
+    effect: 'The week is unclear.',
+  }] }));
+  dir.put('desk.json', original);
+  const imported = dir.run('--import-desk', 'desk.json');
+  assert.equal(imported.status, 0, imported.stderr);
+  const ledger = JSON.parse(imported.stdout);
+  const [row] = ledger.commitments;
+  assert.equal(ledger.deskSources[0].text, original);
+  assert.equal(row.status, 'Open');
+  assert.equal(row.due, null);
+  assert.equal(row.dueEvidenceId, null);
+  assert.ok(row.questions.some(question => /\bweek\b/i.test(question)));
+  dir.put('list.json', ledger);
+  const reread = dir.run('list.json');
+  assert.equal(reread.status, 0, reread.stderr);
+});
+
+function promiseMakerDeadline(owner, name, quote) {
+  const ledger = structuredClone(sample);
+  const [row] = ledger.commitments;
+  ledger.commitments = [row];
+  row.owner = owner;
+  row.madeBy = { kind: 'unknown', name };
+  row.history = [evidence('maker-promise', quote, '2026-11-16', name)];
+  row.due = '2026-11-25';
+  row.dueEvidenceId = row.history[0].id;
+  row.questions = [];
+  return ledger;
+}
+
+const assignedMakerPromise = 'Dana will send the rollout plan by November 25, 2026.';
+
+for (const [name, owner, maker, quote, expected] of [
+  ['A. a named maker can state the original deadline for the owner',
+    'Dana', 'Sam Ortiz', assignedMakerPromise, 0],
+  ['B. a named maker can state the original deadline with an Unassigned owner',
+    'Unassigned', 'Pat Vale', "We'll send the rollout plan by November 25, 2026.", 0],
+  ['C. the named maker cannot move the original deadline',
+    'Dana', 'Sam Ortiz', assignedMakerPromise, 1],
+]) {
+  test('four-mode promise maker: ' + name, t => {
+    const ledger = promiseMakerDeadline(owner, maker, quote);
+    if (expected === 1) {
+      const row = ledger.commitments[0];
+      const update = evidence('maker-revision', movedRolloutDeadline, '2026-11-21', maker);
+      row.history.push(update);
+      row.due = '2026-11-27';
+      row.dueEvidenceId = update.id;
+    }
+    const results = runAllEvidenceModes(t, ledger);
+    assert.deepEqual(results.map(result => result.status), Array(4).fill(expected),
+      results.map(result => result.stderr.trim() || '(no errors)').join('\n'));
+    if (expected === 1) {
+      for (const result of results) assert.match(result.stderr, /dueEvidenceId:.*deadline change/i);
+    }
+  });
+}
+
+test('four-mode promise maker: a separate schedule statement cannot establish a deadline', t => {
+  for (const quote of [assignedMakerPromise, 'The rollout plan is due November 25, 2026.']) {
+    const ledger = promiseMakerDeadline('Dana', 'Sam Ortiz', quote);
+    if (quote === assignedMakerPromise) ledger.commitments[0].madeBy.name = 'Pat Vale';
+    for (const result of runAllEvidenceModes(t, ledger)) {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /dueEvidenceId:.*(?:initial|first|establish)/i);
+      assert.doesNotMatch(result.stderr, /deadline change/i);
+    }
+  }
+});
+
+test('four-mode promise maker: a later pledge cannot take the place of the original promise', t => {
+  for (const [originalQuote, originalSpeaker, originalDue] of [
+    [assignedMakerPromise, 'Sam Ortiz', '2026-11-25'],
+    ['Dana will send the rollout plan.', 'Sam Ortiz', null],
+    ["I'll send the rollout plan.", 'Dana', null],
+    ['The rollout plan is due November 25, 2026.', 'Dana', '2026-11-25'],
+  ]) {
+    const ledger = promiseMakerDeadline('Dana', 'Sam Ortiz', originalQuote);
+    const row = ledger.commitments[0];
+    row.history[0].speaker = originalSpeaker;
+    const update = evidence('maker-repeat', 'Dana will send the rollout plan by November 27, 2026.',
+      '2026-11-21', 'Sam Ortiz');
+    row.history.unshift(update);
+    row.due = '2026-11-27';
+    row.dueEvidenceId = update.id;
+    for (const result of runAllEvidenceModes(t, ledger)) {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /dueEvidenceId:/);
+    }
+
+    row.due = originalDue;
+    row.dueEvidenceId = row.due === null ? null : row.history[1].id;
+    for (const result of runAllEvidenceModes(t, ledger)) {
+      assert.equal(result.status, 0, result.stderr);
+    }
+  }
+});
+
+test('promise maker deadline: an original note must attribute the quote to the named maker', t => {
+  const dir = workspace(t);
+  const ledger = promiseMakerDeadline('Dana', 'Sam Ortiz', assignedMakerPromise);
+  const [entry] = ledger.commitments[0].history;
+  dir.put('list.json', ledger);
+  dir.put('sources.json', {
+    sources: [{ id: entry.sourceId, date: entry.sourceDate, speaker: entry.speaker, text: entry.quote }],
+  });
+  dir.put('note.txt', [
+    'Source ID: ' + entry.sourceId,
+    'Date: ' + entry.sourceDate,
+    'Speaker: Pat Vale',
+    '',
+    entry.quote,
+  ].join('\n'));
+
+  for (const args of [[], ['--sources', 'sources.json']]) {
+    const result = dir.run('list.json', ...args, '--notes', 'note.txt');
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /dueEvidenceId:.*Who said it and when\?/);
+    assert.doesNotMatch(result.stderr, /deadline change/i);
+  }
+});
+
+test('four-mode promise maker: the original pledge can leave a same-weekday deadline open', t => {
+  const ledger = promiseMakerDeadline('Dana', 'Sam Ortiz', 'Dana will send the rollout plan Monday.');
+  const [row] = ledger.commitments;
+  row.due = null;
+  row.dueEvidenceId = null;
+  row.questions = ['Which week did Sam mean by Monday?'];
+  for (const result of runAllEvidenceModes(t, ledger)) {
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  row.status = 'Unresolved';
+  for (const result of runAllEvidenceModes(t, ledger)) {
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /status:.*Keep the row Open/i);
+  }
+});
+
+test('four-mode promise maker: revision words in an item name do not make the promise a revision', t => {
+  const ledger = promiseMakerDeadline('Dana', 'Sam Ortiz',
+    'Dana will send the changed checklist by November 25, 2026.');
+  ledger.commitments[0].title = 'Send the changed checklist';
+  for (const result of runAllEvidenceModes(t, ledger)) {
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
