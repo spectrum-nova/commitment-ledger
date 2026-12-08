@@ -93,13 +93,13 @@ Include any original notes needed to verify history you carry forward. The [form
 
 #### Speaker labels for the checker
 
-When you pass `--notes`, the original note must name the speaker of any delivery, cancellation or deadline-change proof. Use one of these forms.
+When you pass `--notes`, the original note must name the speaker of any completion, cancellation or deadline-change proof. Use one of these forms.
 
 - A `Speaker: Dana` header above the note.
 - A name and colon on the proof line, as in `Dana: I sent the rollout plan to Acme.`
 - A named email header, as in `From: Dana <dana@example.test>`.
 
-If the quote has no clear speaker, ask who said it and when. Keep a pending delivery or cancellation Open and leave an established deadline in place.
+If the quote has no clear speaker, ask who said it and when. Keep the row Open pending completion or cancellation proof and leave an established deadline in place.
 
 ### Optional Desk import
 
