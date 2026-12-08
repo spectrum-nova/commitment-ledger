@@ -140,6 +140,29 @@ If a named source later says “Dana sent the rollout plan to the client Monday 
 
 Use only the notes and files you are authorized to share. The checker and importer run locally without an account or network access. A chat or CLI model receives the notes you give it for processing. Follow your account's data policy and avoid connected sources when working with a supplied list. Keep the original notes and imported exports in approved storage.
 
+## Commitment Ledger for teams
+
+The free tool works one conversation at a time. You paste notes, and you get a checked list. Spectrum Nova can also run it for your whole team as a managed service, so the ledger keeps itself up to date.
+
+### What it looks like
+
+On a Tuesday client call, a partner says, "We'll send the revised statement of work by Friday." Nobody writes it down. By the end of the day, the ledger has it: the exact quote, the owner, the client and the Friday deadline. On Thursday, the partner gets a reminder. On Friday, the email with the revised statement of work goes to the client, and the ledger closes the promise with that email as proof. If the email had gone only to a colleague, the promise would stay open, and the ledger would ask.
+
+### What your team gets
+
+- **Nothing to paste.** The ledger reads your meeting notes or transcripts, follow-up emails and calendar, and records every promise with the exact quote, owner, client and date.
+- **One list across the firm.** See who owes what to which client, for every account, in one place.
+- **A weekly list for each person.** Every Monday: what is due this week, what is overdue, and which promises still need a date.
+- **Reminders before deadlines slip.** The owner hears about a promise before it is due, and the account lead hears if it is late.
+- **Proof, not memory.** A promise closes only when an email or note shows it reached the client. Missing proof keeps it open with a question.
+- **Ready for every client call.** Before a meeting, see everything promised to that client and what is still open, quote by quote.
+
+### How it works
+
+We set it up inside your own Microsoft 365 or Google Workspace and connect your meeting notes, email and calendar with your approval. Your notes stay in your accounts. Nothing is sent to a client automatically. We check its work every week and report what it caught.
+
+We are starting with a small number of teams. To ask about it, email info@spectrumnovaholdings.com with the subject "Commitment Ledger for teams".
+
 ## Support
 
 Commitment Ledger is free and provided as is under the Apache 2.0 license, without warranty. To report a problem or ask a question, open a GitHub issue in this repository. Use fictional or redacted notes in issues, never real confidential notes. Issues are reviewed weekly and answered when possible. For other questions, email info@spectrumnovaholdings.com. Changes between versions are listed in [CHANGELOG.md](CHANGELOG.md).
