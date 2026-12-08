@@ -12,6 +12,7 @@ Give the installed skill dated, labeled notes and a prior list when available. T
 - [V1 list format, checker and Desk import](skills/commitment-ledger/references/list-format.md)
 - [Fictional Acme example](examples/acme-rollout.v1.json)
 - [Design and expected answers](docs/DESIGN.md)
+- [Changelog](CHANGELOG.md)
 
 ## Chat routes
 

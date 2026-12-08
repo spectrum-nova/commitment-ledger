@@ -140,6 +140,10 @@ If a named source later says “Dana sent the rollout plan to the client Monday 
 
 Use only the notes and files you are authorized to share. The checker and importer run locally without an account or network access. A chat or CLI model receives the notes you give it for processing. Follow your account's data policy and avoid connected sources when working with a supplied list. Keep the original notes and imported exports in approved storage.
 
+## Support
+
+Commitment Ledger is free and provided as is under the Apache 2.0 license, without warranty. To report a problem or ask a question, open a GitHub issue in this repository. Use fictional or redacted notes in issues, never real confidential notes. Issues are reviewed weekly and answered when possible. For other questions, email info@spectrumnovaholdings.com. Changes between versions are listed in [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for copyright information.
